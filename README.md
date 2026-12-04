@@ -1,4 +1,4 @@
-# Restoro
+# MoonHouse
 Restaurant management: admin, waiter, kitchen. Realtime via Socket.IO. Data in db.json.
 
     npm install && npm start   # http://localhost:3000

@@ -6,7 +6,7 @@ app.use(express.json());
 app.use(express.static(require('path').join(__dirname, 'public')));
 
 const F = require('path').join(__dirname, 'db.json');
-const hash = p => crypto.scryptSync(p, 'restoro', 32).toString('hex');
+const hash = p => crypto.scryptSync(p, 'MoonHouse', 32).toString('hex');
 const id = () => crypto.randomUUID().slice(0, 8);
 
 let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
@@ -17,7 +17,7 @@ let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
     .map(([name, category, price]) => ({ id: id(), name, category, price, available: true })),
   orders: []
 };
-Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'Restoro', vat: 13, printers: {} } });
+Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
 db.settings.baseUrl = db.settings.baseUrl || '';
 db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
 const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
@@ -132,7 +132,7 @@ app.post('/api/stock/:id/restock', auth('admin'), (q, s) => {
   save(); s.json({ ok: 1 });
 });
 app.post('/api/settings', auth('admin'), (q, s) => {
-  const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'Restoro'; db.settings.vat = +b.vat || 0;
+  const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'MoonHouse'; db.settings.vat = +b.vat || 0;
   db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
   for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
   save(); s.json({ ok: 1 });
@@ -166,9 +166,11 @@ app.get('/api/qr', auth('admin'), async (q, s, next) => {
 app.get('/api/public/menu', (q, s) => {
   const t = tableForQr(q.query.t); if (!t) return s.sendStatus(404);
   const o = db.orders.find(o => o.tableId === t.id && !o.paid);
-  s.json({ table: t.name, name: db.settings.name,
+  s.json({
+    table: t.name, name: db.settings.name,
     menu: db.menu.filter(m => m.available).map(({ id, name, category, price }) => ({ id, name, category, price })),
-    order: o ? o.items.map(i => ({ qty: i.qty, name: i.name, status: i.status })) : [] });
+    order: o ? o.items.map(i => ({ qty: i.qty, name: i.name, status: i.status })) : []
+  });
 });
 app.post('/api/public/order', (q, s) => {
   const t = tableForQr(q.body.t); if (!t) return s.sendStatus(404);

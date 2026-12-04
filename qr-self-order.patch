@@ -2,7 +2,7 @@ diff -ruN a/package.json b/package.json
 --- a/package.json	2026-12-04 09:37:24.484912856 +0000
 +++ b/package.json	2026-12-04 09:37:24.529997444 +0000
 @@ -2,5 +2,5 @@
-   "name": "restoro",
+   "name": "MoonHouse",
    "version": "1.0.0",
    "scripts": { "start": "node server.js" },
 -  "dependencies": { "express": "^4.19.2", "socket.io": "^4.7.5" }
@@ -32,7 +32,7 @@ diff -ruN a/public/app.js b/public/app.js
 +++ b/public/app.js	2026-12-04 09:37:24.529936184 +0000
 @@ -12,3 +12,4 @@
    const L = { admin: [['Admin', 'admin.html'], ['Waiter', 'waiter.html'], ['Kitchen', 'kitchen.html']], waiter: [['Waiter', 'waiter.html']], kitchen: [['Kitchen', 'kitchen.html']] }[localStorage.role] || [];
-   document.body.insertAdjacentHTML('afterbegin', `<header><div class=brand>🍽 Restoro</div><nav>${L.map(([n, h]) => `<a href=${h} class="${location.pathname.endsWith(h) ? 'on' : ''}">${n}</a>`).join('')}</nav><div class=user>${localStorage.name}<button class=ghost onclick="localStorage.clear();location='/'">Logout</button></div></header>`);
+   document.body.insertAdjacentHTML('afterbegin', `<header><div class=brand>🍽 MoonHouse</div><nav>${L.map(([n, h]) => `<a href=${h} class="${location.pathname.endsWith(h) ? 'on' : ''}">${n}</a>`).join('')}</nav><div class=user>${localStorage.name}<button class=ghost onclick="localStorage.clear();location='/'">Logout</button></div></header>`);
  }
 +const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 diff -ruN a/public/kitchen.html b/public/kitchen.html
@@ -126,7 +126,7 @@ diff -ruN a/server.js b/server.js
  const app = express(), srv = http.createServer(app), io = require('socket.io')(srv);
  app.use(express.json());
 @@ -19,6 +20,9 @@
- Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'Restoro', vat: 13, printers: {} } });
+ Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
  db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
  const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
 +const newTok = () => crypto.randomBytes(9).toString('base64url');
@@ -199,7 +199,7 @@ diff -ruN a/server.js b/server.js
 @@ -121,6 +130,7 @@
  });
  app.post('/api/settings', auth('admin'), (q, s) => {
-   const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'Restoro'; db.settings.vat = +b.vat || 0;
+   const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'MoonHouse'; db.settings.vat = +b.vat || 0;
 +  db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
    for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
    save(); s.json({ ok: 1 });
