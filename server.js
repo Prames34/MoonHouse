@@ -7,6 +7,7 @@ app.use(express.static(require('path').join(__dirname, 'public')));
 
 const F = require('path').join(__dirname, 'db.json');
 const hash = p => crypto.scryptSync(p, 'MoonHouse', 32).toString('hex');
+const legacyHash = p => crypto.scryptSync(p, 'restoro', 32).toString('hex');
 const id = () => crypto.randomUUID().slice(0, 8);
 
 let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
@@ -38,8 +39,14 @@ const auth = (...roles) => (q, s, n) => {
 };
 
 app.post('/api/login', (q, s) => {
-  const u = db.users.find(u => u.username === q.body.username && u.password === hash(q.body.password || ''));
+  const password = q.body.password || '';
+  const u = db.users.find(u => u.username === q.body.username);
   if (!u) return s.status(400).json({ error: 'Bad login' });
+  if (u.password !== hash(password)) {
+    if (u.password !== legacyHash(password)) return s.status(400).json({ error: 'Bad login' });
+    u.password = hash(password);
+    save();
+  }
   const t = crypto.randomUUID(); sessions.set(t, u);
   s.json({ token: t, role: u.role, name: u.name });
 });

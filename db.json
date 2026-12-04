@@ -1,165 +1,166 @@
 {
-    "users": [
-        {
-            "id": "e008ba65",
-            "name": "Admin",
-            "username": "admin",
-            "password": "07c7d59ef09e00d9674f16ce4cccdc601bfa98621f6897a2c9b94b25aed08dc4",
-            "role": "admin"
-        },
-        {
-            "id": "a6cab98c",
-            "name": "Waiter",
-            "username": "waiter",
-            "password": "060bcd9a5d2c5fc4a0beefead574b2043629076d56baa038fe3b8ee1a3beb35b",
-            "role": "waiter"
-        },
-        {
-            "id": "2995ef5b",
-            "name": "Chef",
-            "username": "chef",
-            "password": "8d42bfe7098423258076d0bc48759e4fd6a6b0d492d763b864ee5d4f3a52fcc3",
-            "role": "kitchen"
-        }
-    ],
-    "tables": [
-        {
-            "id": "ee46404e",
-            "name": "T1",
-            "status": "free",
-            "qr": "TCtJaAcCujl9IqMACxvl9KpD"
-        },
-        {
-            "id": "888c76d2",
-            "name": "T2",
-            "status": "free",
-            "qr": "YnuKT2bN44z2JEMXQs6Gtxi8"
-        },
-        {
-            "id": "90fb7536",
-            "name": "T3",
-            "status": "free",
-            "qr": "FmlJZNJXkC76GigVDY4Vq0a2"
-        },
-        {
-            "id": "03aca232",
-            "name": "T4",
-            "status": "free",
-            "qr": "RvDZwWMuJ_Ie_yDqLLwkcJEy"
-        },
-        {
-            "id": "ee6f581b",
-            "name": "T5",
-            "status": "free",
-            "qr": "J0tJUYAFJ6XDsGtglKu0gYox"
-        },
-        {
-            "id": "f2814906",
-            "name": "T6",
-            "status": "free",
-            "qr": "7v7yCJGyx709xYNgxdOQwXmK"
-        }
-    ],
-    "menu": [
-        {
-            "id": "37a36cb8",
-            "name": "Momo",
-            "category": "Food",
-            "price": 180,
-            "available": true,
-            "dept": "kitchen"
-        },
-        {
-            "id": "332ac61f",
-            "name": "Chowmein",
-            "category": "Food",
-            "price": 200,
-            "available": true,
-            "dept": "kitchen"
-        },
-        {
-            "id": "590a271a",
-            "name": "Thukpa",
-            "category": "Food",
-            "price": 220,
-            "available": true,
-            "dept": "kitchen"
-        },
-        {
-            "id": "b4f5e810",
-            "name": "Tea",
-            "category": "Drink",
-            "price": 40,
-            "available": true,
-            "dept": "bar"
-        },
-        {
-            "id": "d8b8b45e",
-            "name": "Cola",
-            "category": "Drink",
-            "price": 80,
-            "available": true,
-            "dept": "bar"
-        }
-    ],
-    "orders": [
-        {
-            "id": "4080b66a",
-            "tableId": "888c76d2",
-            "waiter": "Waiter",
-            "items": [
-                {
-                    "menuId": "37a36cb8",
-                    "name": "Momo",
-                    "price": 180,
-                    "qty": 1,
-                    "dept": "kitchen",
-                    "status": "pending"
-                },
-                {
-                    "menuId": "d8b8b45e",
-                    "name": "Cola",
-                    "price": 80,
-                    "qty": 1,
-                    "dept": "bar",
-                    "status": "pending"
-                }
-            ],
-            "paid": true,
-            "createdAt": 1796375706162,
-            "paidAt": 1796376147127,
-            "sub": 260,
-            "disc": 0,
-            "vat": 34,
-            "total": 294
-        }
-    ],
-    "stock": [],
-    "members": [],
-    "ledger": [
-        {
-            "id": "af4e2e80",
-            "type": "sale",
-            "amount": 294,
-            "category": "Sales",
-            "note": "Table T2",
-            "date": "2026-12-04",
-            "ts": 1796376147127
-        },
-        {
-            "id": "2dfd6727",
-            "type": "expense",
-            "amount": 4,
-            "category": "Rent",
-            "note": "dis",
-            "date": "2026-12-04",
-            "ts": 1796376205940
-        }
-    ],
-    "settings": {
-        "name": "MoonHouse",
-        "vat": 13,
-        "printers": {},
-        "baseUrl": ""
+ "users": [
+  {
+   "id": "e008ba65",
+   "name": "Admin",
+   "username": "admin",
+   "password": "f152041c5e92effb90c6c9d3e1ac697a51b9c4ce74c1ce2480112b7b75f270af",
+   "role": "admin"
+  },
+  {
+   "id": "a6cab98c",
+   "name": "Waiter",
+   "username": "waiter",
+   "password": "060bcd9a5d2c5fc4a0beefead574b2043629076d56baa038fe3b8ee1a3beb35b",
+   "role": "waiter"
+  },
+  {
+   "id": "2995ef5b",
+   "name": "Chef",
+   "username": "chef",
+   "password": "8d42bfe7098423258076d0bc48759e4fd6a6b0d492d763b864ee5d4f3a52fcc3",
+   "role": "kitchen"
+  }
+ ],
+ "tables": [
+  {
+   "id": "ee46404e",
+   "name": "T1",
+   "status": "free",
+   "qr": "TCtJaAcCujl9IqMACxvl9KpD"
+  },
+  {
+   "id": "888c76d2",
+   "name": "T2",
+   "status": "free",
+   "qr": "YnuKT2bN44z2JEMXQs6Gtxi8"
+  },
+  {
+   "id": "90fb7536",
+   "name": "T3",
+   "status": "free",
+   "qr": "FmlJZNJXkC76GigVDY4Vq0a2"
+  },
+  {
+   "id": "03aca232",
+   "name": "T4",
+   "status": "free",
+   "qr": "RvDZwWMuJ_Ie_yDqLLwkcJEy"
+  },
+  {
+   "id": "ee6f581b",
+   "name": "T5",
+   "status": "free",
+   "qr": "J0tJUYAFJ6XDsGtglKu0gYox"
+  },
+  {
+   "id": "f2814906",
+   "name": "T6",
+   "status": "free",
+   "qr": "7v7yCJGyx709xYNgxdOQwXmK"
+  }
+ ],
+ "menu": [
+  {
+   "id": "37a36cb8",
+   "name": "Momo",
+   "category": "Food",
+   "price": 180,
+   "available": true,
+   "dept": "kitchen"
+  },
+  {
+   "id": "332ac61f",
+   "name": "Chowmein",
+   "category": "Food",
+   "price": 200,
+   "available": true,
+   "dept": "kitchen"
+  },
+  {
+   "id": "590a271a",
+   "name": "Thukpa",
+   "category": "Food",
+   "price": 220,
+   "available": true,
+   "dept": "kitchen"
+  },
+  {
+   "id": "b4f5e810",
+   "name": "Tea",
+   "category": "Drink",
+   "price": 40,
+   "available": true,
+   "dept": "bar"
+  },
+  {
+   "id": "d8b8b45e",
+   "name": "Cola",
+   "category": "Drink",
+   "price": 80,
+   "available": true,
+   "dept": "bar"
+  }
+ ],
+ "orders": [
+  {
+   "id": "4080b66a",
+   "tableId": "888c76d2",
+   "waiter": "Waiter",
+   "items": [
+    {
+     "menuId": "37a36cb8",
+     "name": "Momo",
+     "price": 180,
+     "qty": 1,
+     "dept": "kitchen",
+     "status": "pending"
+    },
+    {
+     "menuId": "d8b8b45e",
+     "name": "Cola",
+     "price": 80,
+     "qty": 1,
+     "dept": "bar",
+     "status": "pending"
     }
+   ],
+   "paid": true,
+   "createdAt": 1796375706162,
+   "paidAt": 1796376147127,
+   "sub": 260,
+   "disc": 0,
+   "vat": 34,
+   "total": 294
+  }
+ ],
+ "stock": [],
+ "members": [],
+ "ledger": [
+  {
+   "id": "af4e2e80",
+   "type": "sale",
+   "amount": 294,
+   "category": "Sales",
+   "note": "Table T2",
+   "date": "2026-12-04",
+   "ts": 1796376147127
+  },
+  {
+   "id": "2dfd6727",
+   "type": "expense",
+   "amount": 4,
+   "category": "Rent",
+   "note": "dis",
+   "date": "2026-12-04",
+   "ts": 1796376205940
+  }
+ ],
+ "settings": {
+  "name": "MoonHouse",
+  "vat": 13,
+  "printers": {},
+  "baseUrl": "",
+  "developer": "MoonHouse"
+ }
 }
