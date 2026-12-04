@@ -8,7 +8,8 @@ const K=new URLSearchParams(location.search).get('t'),$=s=>document.querySelecto
  esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let D,cart={},notes={},cat='All',view='menu',msg='',gnote='';
 const get=()=>fetch('/api/public/menu?t='+encodeURIComponent(K||''));
-async function load(){const r=await get();if(!r.ok){document.body.innerHTML='<main><div class=card>Invalid QR code. Please ask staff.</div></main>';return}D=await r.json();draw()}
+function footer(){let f=document.querySelector('.site-footer');if(!f){f=document.createElement('footer');f.className='site-footer';document.body.appendChild(f)}let url=location.origin;try{const u=new URL(D.baseUrl||url,url);if(['http:','https:'].includes(u.protocol))url=u.href.replace(/\/$/,'')}catch{}f.innerHTML=`<div class="footer-inner"><span>© ${new Date().getFullYear()} ${esc(D.name)}. All rights reserved.</span><span>Developed by ${esc(D.developer||D.name)}</span><span>Website: <a href="${esc(url)}">${esc(url)}</a></span></div>`}
+async function load(){const r=await get();if(!r.ok){document.body.innerHTML='<main><div class=card>Invalid QR code. Please ask staff.</div></main>';return}D=await r.json();footer();draw()}
 async function poll(){const r=await get();if(r.ok){D.order=(await r.json()).order;ord()}}
 function inc(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);draw()}
 function ord(){$('#ord').style.display=msg||D.order.length?'':'none';$('#ord').innerHTML=(msg?`<p class=in>${esc(msg)}</p>`:'')+(D.order.length?'<h3>Your orders</h3>'+D.order.map(i=>`<div class=row>${i.qty}× ${esc(i.name)}<span class="pill ${esc(i.status)}">${esc(i.status)}</span></div>`).join(''):'')}

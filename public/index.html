@@ -6,6 +6,7 @@
 <p class=mut>Demo: admin/admin123 · waiter/waiter123 · chef/chef123</p></div></main>
 <script src=app.js></script>
 <script>
+fetch('/api/public/site').then(r=>r.json()).then(renderFooter).catch(()=>renderFooter());
 async function login(e){e.preventDefault();
   const d=await api('/login','POST',Object.fromEntries(new FormData(e.target)));
   if(!d.token){$('#e').textContent=d.error;return}

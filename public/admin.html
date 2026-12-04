@@ -7,7 +7,7 @@ const fm=(c,f,b)=>`<form onsubmit="add(event,'${c}')">${f}<button>${b}</button><
 const TB=(h,rows)=>`<table class=tbl><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</table>`;
 const X=(c,id)=>`<button class=sm onclick="del('${c}','${id}')">Delete</button>`;
 const sel=(n,o)=>`<select name=${n}>${o}</select>`;
-async function load(){S=await api('/state');R=await api('/report');L=await api(`/ledger?from=${F}&to=${E}`);draw()}
+async function load(){S=await api('/state');R=await api('/report');L=await api(`/ledger?from=${F}&to=${E}`);renderFooter(S.settings);draw()}
 function draw(){
  $('#tabs').innerHTML=['Dashboard','Ledger','Menu','Stock','Tables','Members','Staff','Settings'].map(t=>`<button class="tab ${t==tab?'sel':''}" onclick="tab='${t}';draw()">${t}</button>`).join('');
  const mx=Math.max(1,...R.days.flatMap(d=>[d.sales,d.exp])),tm=Math.max(1,...R.top.map(t=>t[1])),low=S.stock.filter(x=>x.qty<=x.min),
@@ -32,7 +32,7 @@ function draw(){
   ${TB(['Name','Phone','Discount',''],S.members.map(m=>[m.name,m.phone||'',m.discount+'%',X('members',m.id)]))}</div>`,
  Staff:`<div class=card>${fm('users','<input name=name placeholder=Name required><input name=username placeholder=Username required><input name=password placeholder=Password required>'+sel('role','<option>waiter<option>kitchen<option>admin'),'Add staff')}
   ${TB(['Name','Username','Role',''],S.users.map(u=>[u.name,u.username,`<span class=pill>${u.role}</span>`,X('users',u.id)]))}</div>`,
- Settings:`<div class=card><h3>Restaurant &amp; printers</h3><form onsubmit="setg(event)"><div class=row>Public URL (inside QR)<input name=baseUrl value="${S.settings.baseUrl||''}" placeholder="https://menu.yourdomain.com" style=width:60%></div><input name=name value="${S.settings.name}" placeholder=Name> VAT % <input name=vat type=number value=${S.settings.vat} style=width:80px>
+ Settings:`<div class=card><h3>Restaurant &amp; printers</h3><form onsubmit="setg(event)"><div class=row>Developer / company<input name=developer value="${esc(S.settings.developer||S.settings.name)}" placeholder="Developer name" style=width:60%></div><div class=row>Website URL (used for QR codes)<input name=baseUrl value="${esc(S.settings.baseUrl||'')}" placeholder="https://menu.yourdomain.com" style=width:60%></div><input name=name value="${S.settings.name}" placeholder=Restaurant name> VAT % <input name=vat type=number value=${S.settings.vat} style=width:80px>
   ${['kitchen','bar','bill'].map(k=>`<div class=row>${k=='kitchen'?'KOT':k=='bar'?'BOT':'Bill'} printer<span><input name=${k}Ip placeholder="IP e.g. 192.168.1.50" value="${(P[k]||{}).ip||''}"><input name=${k}Port type=number value=${(P[k]||{}).port||9100} style=width:80px></span></div>`).join('')}
   <button class=full>Save</button></form><p class=mut>Network ESC/POS printers (port 9100) print automatically. No IP set: use the Print buttons (Kitchen page, bill receipt) with any printer installed on the PC.</p></div>`}[tab]}
 async function add(e,c){e.preventDefault();await api('/'+c,'POST',Object.fromEntries(new FormData(e.target)));toast('Saved');load()}

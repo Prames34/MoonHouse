@@ -19,6 +19,7 @@ let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
 };
 Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
 db.settings.baseUrl = db.settings.baseUrl || '';
+db.settings.developer = db.settings.developer || db.settings.name || 'MoonHouse';
 db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
 const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
 const newQrToken = () => crypto.randomBytes(18).toString('base64url');
@@ -133,6 +134,7 @@ app.post('/api/stock/:id/restock', auth('admin'), (q, s) => {
 });
 app.post('/api/settings', auth('admin'), (q, s) => {
   const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'MoonHouse'; db.settings.vat = +b.vat || 0;
+  db.settings.developer = String(b.developer || '').trim().slice(0, 100) || db.settings.name;
   db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
   for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
   save(); s.json({ ok: 1 });
@@ -153,6 +155,7 @@ app.get('/api/report', auth('admin'), (q, s) => {
 // QR self-order: a random per-table token identifies the table without a login.
 const qrHits = new Map();
 const tableForQr = token => db.tables.find(t => t.qr === token);
+app.get('/api/public/site', (q, s) => s.json({ name: db.settings.name, developer: db.settings.developer, baseUrl: db.settings.baseUrl }));
 app.get('/api/qr', auth('admin'), async (q, s, next) => {
   try {
     const base = db.settings.baseUrl || `${q.protocol}://${q.get('host')}`;
@@ -167,7 +170,7 @@ app.get('/api/public/menu', (q, s) => {
   const t = tableForQr(q.query.t); if (!t) return s.sendStatus(404);
   const o = db.orders.find(o => o.tableId === t.id && !o.paid);
   s.json({
-    table: t.name, name: db.settings.name,
+    table: t.name, name: db.settings.name, developer: db.settings.developer, baseUrl: db.settings.baseUrl,
     menu: db.menu.filter(m => m.available).map(({ id, name, category, price }) => ({ id, name, category, price })),
     order: o ? o.items.map(i => ({ qty: i.qty, name: i.name, status: i.status })) : []
   });

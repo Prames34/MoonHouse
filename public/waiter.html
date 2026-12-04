@@ -5,7 +5,7 @@
 <script>
 guard('waiter');head();
 let S,T,cart={},cat='All',disc=0,M='';
-live(async()=>{S=await api('/state');draw()});
+live(async()=>{S=await api('/state');renderFooter(S.settings);draw()});
 const tname=()=>(S.tables.find(t=>t.id==T)||{}).name;
 function draw(){
  $('#tables').innerHTML=S.tables.map(t=>`<button class="chip ${t.status} ${T==t.id?'sel':''}" onclick="pick('${t.id}')">${t.name}</button>`).join('');

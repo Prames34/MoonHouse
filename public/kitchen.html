@@ -5,7 +5,7 @@
 guard('kitchen');head();
 let D='kitchen',S;const NX={pending:['preparing','Start'],preparing:['ready','Ready']};
 const tn=o=>(S.tables.find(t=>t.id==o.tableId)||{}).name,ty=()=>D=='bar'?'BOT':'KOT';
-async function draw(){S=await api('/state');
+async function draw(){S=await api('/state');renderFooter(S.settings);
  $('#tabs').innerHTML=['kitchen','bar'].map(d=>`<button class="tab ${d==D?'sel':''}" onclick="D='${d}';draw()">${d=='bar'?'Bar (BOT)':'Kitchen (KOT)'}</button>`).join('');
  const os=S.orders.map(o=>({o,it:o.items.map((i,n)=>({...i,n})).filter(i=>(i.dept||'kitchen')==D)})).filter(x=>x.it.length);
  $('#app').innerHTML=os.map(({o,it})=>`<div class="card k ${it.every(i=>i.status=='ready')?'done':''}"><div class=row><h3>${tn(o)}</h3><span class=mut>${Math.floor((Date.now()-o.createdAt)/60000)} min · ${esc(o.waiter)}</span></div>${(o.notes||[]).map(n=>`<div class=mut>Note: ${esc(n)}</div>`).join('')}
