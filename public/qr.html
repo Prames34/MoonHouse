@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Table QR codes</title>
+<link rel=stylesheet href=app.css>
+<style>.qg{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}.qc{text-align:center;break-inside:avoid;border:2px solid #111;border-radius:12px;padding:14px;background:#fff}.qc svg{width:100%;height:auto}.qc h2{margin:6px 0}@media print{header,.noprint{display:none!important}body{background:#fff}.qg{grid-template-columns:repeat(2,1fr)}}</style>
+<main><div class="card noprint"><button onclick=print()>Print all</button> <span id=w class=mut></span></div><div class=qg id=g></div></main>
+<script src=app.js></script>
+<script>
+guard('admin');head();
+api('/qr').then(d=>{
+ if(d.error){$('#w').textContent=d.error;return}
+ if(/localhost|127\.0\.0\.1/.test(d.base))$('#w').innerHTML='<b style=color:#e11d48>Set Public URL in Admin &gt; Settings before printing. QR codes must use a URL reachable from customer phones.</b>';
+ $('#g').innerHTML=d.tables.map(t=>`<div class=qc><b>${esc(d.name)}</b>${t.svg}<h2>${esc(t.name)}</h2><div>Scan to view menu &amp; order</div></div>`).join('');
+});
+</script>

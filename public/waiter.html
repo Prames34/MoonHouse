@@ -1,0 +1,47 @@
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Waiter</title>
+<link rel=stylesheet href=app.css>
+<main class=split><section><h4>Tables</h4><div class=chips id=tables></div><div class=chips id=cats></div><div class=menu id=menu></div></section><aside class=card id=panel></aside></main>
+<script src=/socket.io/socket.io.js></script><script src=app.js></script>
+<script>
+guard('waiter');head();
+let S,T,cart={},cat='All',disc=0,M='';
+live(async()=>{S=await api('/state');draw()});
+const tname=()=>(S.tables.find(t=>t.id==T)||{}).name;
+function draw(){
+ $('#tables').innerHTML=S.tables.map(t=>`<button class="chip ${t.status} ${T==t.id?'sel':''}" onclick="pick('${t.id}')">${t.name}</button>`).join('');
+ const cats=['All',...new Set(S.menu.map(m=>m.category||'Other'))];
+ $('#cats').innerHTML=cats.map(c=>`<button class="tab ${c==cat?'sel':''}" onclick="cat='${c}';draw()">${c}</button>`).join('');
+ $('#menu').innerHTML=S.menu.filter(m=>m.available&&(cat=='All'||(m.category||'Other')==cat)).map(m=>`<div class=item onclick="inc('${m.id}',1)"><b>${m.name}</b><span class=mut>${rs(m.price)}</span>${cart[m.id]?`<i class=badge>${cart[m.id]}</i>`:''}</div>`).join('');
+ panel();
+}
+function panel(){
+ if(!T)return $('#panel').innerHTML='<p class=mut>Select a table to start an order</p>';
+ const o=S.orders.find(o=>o.tableId==T),
+  nw=Object.entries(cart).filter(([,q])=>q>0).map(([id,q])=>({...S.menu.find(m=>m.id==id),qty:q})),
+  sub=o?o.items.reduce((a,i)=>a+i.price*i.qty,0):0,d=Math.round(sub*disc/100),vat=Math.round((sub-d)*S.settings.vat/100);
+ $('#panel').innerHTML=`<h3>${tname()}</h3>
+ ${nw.length?`<h4>New items</h4>${nw.map(i=>`<div class=row>${i.name}<span><button class=sm onclick="inc('${i.id}',-1)">−</button> ${i.qty} <button class=sm onclick="inc('${i.id}',1)">+</button></span></div>`).join('')}<button class=full onclick=send()>Send to kitchen</button>`:''}
+ <h4 style=margin-top:14px>Ordered</h4>${o&&o.notes?o.notes.map(n=>`<p class=mut>Note: ${esc(n)}</p>`).join(''):''}${o?o.items.map(i=>`<div class=row>${i.qty}× ${i.name}${i.note?` <small class=mut>(${esc(i.note)})</small>`:''}<span class="pill ${i.status}">${i.status}</span></div>`).join(''):'<p class=mut>Nothing yet</p>'}
+ ${o?`<div class=sum><div class=row>Subtotal<b>${rs(sub)}</b></div><div class=row>Member<select onchange="mem(this.value)"><option value="">None</option>${S.members.map(m=>`<option value="${m.id}" ${M==m.id?'selected':''}>${m.name} (${m.discount}%)</option>`).join('')}</select></div><div class=row>Discount %<input type=number min=0 max=100 value=${disc} onchange="disc=+this.value;panel()" style=width:70px></div><div class=row>VAT ${S.settings.vat}%<b>${rs(vat)}</b></div><div class="row tot">Total<b>${rs(sub-d+vat)}</b></div><div class=row>Move to<select onchange="mv('${o.id}',this.value)"><option value="">Free table</option>${S.tables.filter(t=>t.status=='free').map(t=>`<option value="${t.id}">${t.name}</option>`).join('')}</select></div><button class=full onclick="pay('${o.id}')">Bill &amp; pay</button></div>`:''}`}
+function pick(id){T=id;cart={};disc=0;M='';draw()}
+function mem(v){M=v;const m=S.members.find(x=>x.id==v);disc=m?m.discount:0;panel()}
+async function mv(id,t){if(t){await api(`/orders/${id}/move`,'POST',{tableId:t});T=t}}
+function inc(id,d){if(!T)return toast('Select a table first');cart[id]=Math.max(0,(cart[id]||0)+d);draw()}
+async function send(){const items=Object.entries(cart).filter(([,q])=>q>0).map(([menuId,qty])=>({menuId,qty}));
+ await api('/orders','POST',{tableId:T,items});cart={};toast('Sent to kitchen')}
+async function pay(id){if(!confirm('Close bill?'))return;const n=tname(),r=await api(`/orders/${id}/pay`,'POST',{discount:disc,memberId:M});disc=0;receipt(r.order,n)}
+function receipt(o,n){const m=document.createElement('div');m.className='modal';
+ m.innerHTML=`<div class=card><pre>${S.settings.name}
+${new Date().toLocaleString()}
+Table: ${n}   Waiter: ${o.waiter}
+------------------------------
+${o.items.map(i=>(i.qty+'x '+i.name).padEnd(20)+String(i.price*i.qty).padStart(10)).join('\n')}
+------------------------------
+Subtotal${String(o.sub).padStart(22)}
+Discount${String(o.disc).padStart(22)}
+VAT${String(o.vat).padStart(27)}
+TOTAL${String(o.total).padStart(25)}
+
+Thank you! Visit again.</pre><div class=noprint><button onclick=print()>Print</button> <button class=ghost onclick="this.closest('.modal').remove()">Close</button></div></div>`;
+ document.body.appendChild(m)}
+</script>

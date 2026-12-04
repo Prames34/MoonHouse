@@ -1,0 +1,19 @@
+{
+  "name": "restoro",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "nodemon": "^3.1.14",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.7.5"
+  },
+  "description": "Restaurant management: admin, waiter, kitchen. Realtime via Socket.IO. Data in db.json.",
+  "main": "server.js",
+  "keywords": [],
+  "author": "",
+  "license": "MIT"
+}

@@ -1,0 +1,191 @@
+const net = require('net');
+const QRCode = require('qrcode');
+const express = require('express'), http = require('http'), fs = require('fs'), crypto = require('crypto');
+const app = express(), srv = http.createServer(app), io = require('socket.io')(srv);
+app.use(express.json());
+app.use(express.static(require('path').join(__dirname, 'public')));
+
+const F = require('path').join(__dirname, 'db.json');
+const hash = p => crypto.scryptSync(p, 'restoro', 32).toString('hex');
+const id = () => crypto.randomUUID().slice(0, 8);
+
+let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
+  users: [['Admin', 'admin', 'admin123', 'admin'], ['Waiter', 'waiter', 'waiter123', 'waiter'], ['Chef', 'chef', 'chef123', 'kitchen']]
+    .map(([name, username, p, role]) => ({ id: id(), name, username, password: hash(p), role })),
+  tables: [1, 2, 3, 4, 5, 6].map(n => ({ id: id(), name: 'T' + n, status: 'free' })),
+  menu: [['Momo', 'Food', 180], ['Chowmein', 'Food', 200], ['Thukpa', 'Food', 220], ['Tea', 'Drink', 40], ['Cola', 'Drink', 80]]
+    .map(([name, category, price]) => ({ id: id(), name, category, price, available: true })),
+  orders: []
+};
+Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'Restoro', vat: 13, printers: {} } });
+db.settings.baseUrl = db.settings.baseUrl || '';
+db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
+const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
+const newQrToken = () => crypto.randomBytes(18).toString('base64url');
+if (db.tables.some(t => !t.qr)) {
+  db.tables.forEach(t => { if (!t.qr) t.qr = newQrToken(); });
+  save();
+}
+
+// Auth: token -> user. admin passes every role check.
+const sessions = new Map();
+const auth = (...roles) => (q, s, n) => {
+  const u = sessions.get(q.headers.authorization);
+  if (!u) return s.sendStatus(401);
+  if (roles.length && u.role !== 'admin' && !roles.includes(u.role)) return s.sendStatus(403);
+  q.user = u; n();
+};
+
+app.post('/api/login', (q, s) => {
+  const u = db.users.find(u => u.username === q.body.username && u.password === hash(q.body.password || ''));
+  if (!u) return s.status(400).json({ error: 'Bad login' });
+  const t = crypto.randomUUID(); sessions.set(t, u);
+  s.json({ token: t, role: u.role, name: u.name });
+});
+
+app.get('/api/state', auth(), (q, s) => s.json({
+  tables: db.tables, menu: db.menu, stock: db.stock, members: db.members, settings: db.settings, orders: db.orders.filter(o => !o.paid),
+  users: q.user.role === 'admin' ? db.users.map(({ password, ...u }) => u) : []
+}));
+
+// Admin CRUD: menu, tables, users
+const C = '/api/:c(menu|tables|users|stock|members)';
+app.post(C, auth('admin'), (q, s) => {
+  const c = q.params.c, b = { ...q.body, id: id() };
+  if (c === 'menu') { b.price = +b.price; b.available = true; }
+  if (c === 'tables') { b.status = 'free'; b.qr = newQrToken(); }
+  if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; }
+  if (c === 'members') b.discount = +b.discount || 0;
+  if (c === 'users') b.password = hash(b.password);
+  db[c].push(b); save(); s.json({ ok: 1 });
+});
+app.delete(C + '/:id', auth('admin'), (q, s) => {
+  db[q.params.c] = db[q.params.c].filter(x => x.id !== q.params.id); save(); s.json({ ok: 1 });
+});
+app.post('/api/menu/:id/toggle', auth('admin'), (q, s) => {
+  const m = db.menu.find(m => m.id === q.params.id); if (m) m.available = !m.available; save(); s.json({ ok: 1 });
+});
+
+// Waiter: place order (adds to table's open order), pay
+const cleanText = (v, max) => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, max);
+function placeOrder(t, rawItems, waiter, note) {
+  const items = (Array.isArray(rawItems) ? rawItems : []).slice(0, 50).filter(i => i && typeof i === 'object').map(i => {
+    const m = db.menu.find(m => m.id === i.menuId && m.available);
+    return m && { menuId: m.id, name: m.name, price: m.price, qty: Math.min(50, Math.max(1, +i.qty | 0)), dept: m.dept, note: cleanText(i.note, 140), status: 'pending' };
+  }).filter(Boolean);
+  if (!items.length) return false;
+  let o = db.orders.find(o => o.tableId === t.id && !o.paid);
+  if (!o) db.orders.push(o = { id: id(), tableId: t.id, waiter, items: [], paid: false, createdAt: Date.now() });
+  note = cleanText(note, 200); if (note) (o.notes = o.notes || []).push(note);
+  o.items.push(...items); t.status = 'occupied';
+  items.forEach(i => { const m = db.menu.find(m => m.id === i.menuId), st = m && db.stock.find(x => x.id === m.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty); });
+  save();
+  ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) printRaw(db.settings.printers[d], ticket(d === 'bar' ? 'BOT' : 'KOT', t.name, it, note)); });
+  return true;
+}
+app.post('/api/orders', auth('waiter'), (q, s) => {
+  const t = db.tables.find(t => t.id === q.body.tableId); if (!t) return s.sendStatus(400);
+  placeOrder(t, q.body.items, q.user.name, q.body.note) ? s.json({ ok: 1 }) : s.sendStatus(400);
+});
+app.post('/api/orders/:id/pay', auth('waiter'), (q, s) => {
+  const o = db.orders.find(o => o.id === q.params.id); if (!o) return s.sendStatus(404);
+  o.paid = true; o.paidAt = Date.now(); o.sub = o.items.reduce((a, i) => a + i.price * i.qty, 0);
+  const d = Math.min(100, Math.max(0, +q.body.discount || 0));
+  o.disc = Math.round(o.sub * d / 100); o.vat = Math.round((o.sub - o.disc) * db.settings.vat / 100); o.total = o.sub - o.disc + o.vat;
+  const t = db.tables.find(t => t.id === o.tableId); if (t) t.status = 'free';
+  const mb = db.members.find(m => m.id === q.body.memberId); o.member = mb && mb.name;
+  db.ledger.push({ id: id(), type: 'sale', amount: o.total, category: 'Sales', note: 'Table ' + (t && t.name) + (o.member ? ' · ' + o.member : ''), date: day(Date.now()), ts: Date.now() });
+  printRaw(db.settings.printers.bill, ticket('BILL', t && t.name, o.items.map(i => ({ ...i, note: '' }))) + `\n--------------------------------\nSubtotal ${o.sub}\nDiscount ${o.disc}\nVAT ${o.vat}\nTOTAL ${o.total}`);
+  save(); s.json({ ok: 1, order: o });
+});
+
+// Kitchen: item status
+app.post('/api/orders/:id/items/:i/status', auth('kitchen'), (q, s) => {
+  const o = db.orders.find(o => o.id === q.params.id), i = o && o.items[+q.params.i];
+  if (!i || !['pending', 'preparing', 'ready'].includes(q.body.status)) return s.sendStatus(400);
+  i.status = q.body.status; save(); s.json({ ok: 1 });
+});
+
+// ---- printing (network ESC/POS, port 9100) ----
+const day = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const ticket = (ty, tb, it, note) => `${db.settings.name}\n${ty}  Table ${tb}  ${new Date().toLocaleTimeString()}\n--------------------------------\n` + it.map(i => `${i.qty} x ${i.name}` + (i.note ? `\n   * ${i.note}` : '')).join('\n') + (note ? `\nNOTE: ${note}` : '');
+function printRaw(p, text) {
+  return new Promise(r => {
+    if (!p || !p.ip) return r(false);
+    const c = net.connect(p.port || 9100, p.ip, () => c.end(Buffer.concat([Buffer.from([0x1b, 0x40]), Buffer.from(text + '\n\n\n\n'), Buffer.from([0x1d, 0x56, 0x42, 0x00])])));
+    c.on('error', () => r(false)); c.on('close', () => r(true)); c.setTimeout(3000, () => { c.destroy(); r(false); });
+  });
+}
+
+// ---- ledger, stock, settings, table move ----
+app.get('/api/ledger', auth('admin'), (q, s) => s.json(db.ledger.filter(e => (!q.query.from || e.date >= q.query.from) && (!q.query.to || e.date <= q.query.to)).slice().reverse()));
+app.post('/api/expense', auth('admin'), (q, s) => {
+  const a = +q.body.amount; if (!(a > 0)) return s.sendStatus(400);
+  db.ledger.push({ id: id(), type: 'expense', amount: a, category: q.body.category || 'General', note: q.body.note || '', date: day(Date.now()), ts: Date.now() });
+  save(); s.json({ ok: 1 });
+});
+app.delete('/api/ledger/:id', auth('admin'), (q, s) => { db.ledger = db.ledger.filter(e => e.id !== q.params.id); save(); s.json({ ok: 1 }); });
+app.post('/api/stock/:id/restock', auth('admin'), (q, s) => {
+  const st = db.stock.find(x => x.id === q.params.id), n = +q.body.qty, c = +q.body.cost || 0; if (!st || !(n > 0)) return s.sendStatus(400);
+  st.qty += n;
+  if (c > 0) db.ledger.push({ id: id(), type: 'expense', amount: c, category: 'Stock purchase', note: `${st.name} +${n}`, date: day(Date.now()), ts: Date.now() });
+  save(); s.json({ ok: 1 });
+});
+app.post('/api/settings', auth('admin'), (q, s) => {
+  const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'Restoro'; db.settings.vat = +b.vat || 0;
+  db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
+  for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
+  save(); s.json({ ok: 1 });
+});
+app.post('/api/orders/:id/move', auth('waiter'), (q, s) => {
+  const o = db.orders.find(o => o.id === q.params.id && !o.paid), n = db.tables.find(t => t.id === q.body.tableId && t.status === 'free');
+  if (!o || !n) return s.sendStatus(400);
+  const old = db.tables.find(t => t.id === o.tableId); if (old) old.status = 'free';
+  n.status = 'occupied'; o.tableId = n.id; save(); s.json({ ok: 1 });
+});
+app.get('/api/report', auth('admin'), (q, s) => {
+  const L = db.ledger, sum = (t, d) => L.filter(e => e.type === t && (!d || e.date === d)).reduce((a, e) => a + e.amount, 0), td = day(Date.now()), top = {};
+  db.orders.filter(o => o.paid).forEach(o => o.items.forEach(i => top[i.name] = (top[i.name] || 0) + i.qty));
+  const days = [...Array(7)].map((_, k) => { const d = day(Date.now() - (6 - k) * 864e5); return { d, sales: sum('sale', d), exp: sum('expense', d) }; });
+  s.json({ today: { sales: sum('sale', td), exp: sum('expense', td) }, days, top: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5) });
+});
+
+// QR self-order: a random per-table token identifies the table without a login.
+const qrHits = new Map();
+const tableForQr = token => db.tables.find(t => t.qr === token);
+app.get('/api/qr', auth('admin'), async (q, s, next) => {
+  try {
+    const base = db.settings.baseUrl || `${q.protocol}://${q.get('host')}`;
+    const tables = await Promise.all(db.tables.map(async t => {
+      const url = `${base}/m.html?t=${encodeURIComponent(t.qr)}`;
+      return { id: t.id, name: t.name, url, svg: await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) };
+    }));
+    s.json({ base, name: db.settings.name, tables });
+  } catch (err) { next(err); }
+});
+app.get('/api/public/menu', (q, s) => {
+  const t = tableForQr(q.query.t); if (!t) return s.sendStatus(404);
+  const o = db.orders.find(o => o.tableId === t.id && !o.paid);
+  s.json({ table: t.name, name: db.settings.name,
+    menu: db.menu.filter(m => m.available).map(({ id, name, category, price }) => ({ id, name, category, price })),
+    order: o ? o.items.map(i => ({ qty: i.qty, name: i.name, status: i.status })) : [] });
+});
+app.post('/api/public/order', (q, s) => {
+  const t = tableForQr(q.body.t); if (!t) return s.sendStatus(404);
+  const now = Date.now();
+  if (now - (qrHits.get(t.id) || 0) < 15000) return s.status(429).json({ error: 'Please wait a few seconds before ordering again.' });
+  if (!placeOrder(t, q.body.items, 'Customer (QR)', q.body.note)) return s.sendStatus(400);
+  qrHits.set(t.id, now);
+  s.json({ ok: 1 });
+});
+
+const configuredPort = Number(process.env.PORT);
+const P = configuredPort && configuredPort !== 80 ? configuredPort : 3000;
+srv.on('error', err => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${P} is already in use. Set PORT to an available port and try again.`);
+    process.exit(1);
+  }
+  throw err;
+});
+srv.listen(P, () => console.log('http://localhost:' + P));

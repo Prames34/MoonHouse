@@ -1,0 +1,45 @@
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Admin</title>
+<link rel=stylesheet href=app.css><main><div class=chips id=tabs></div><div id=app></div></main><script src=app.js></script>
+<script>
+guard('admin');head();
+let tab='Dashboard',S,R,L=[],F='',E='';
+const fm=(c,f,b)=>`<form onsubmit="add(event,'${c}')">${f}<button>${b}</button></form>`;
+const TB=(h,rows)=>`<table class=tbl><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</table>`;
+const X=(c,id)=>`<button class=sm onclick="del('${c}','${id}')">Delete</button>`;
+const sel=(n,o)=>`<select name=${n}>${o}</select>`;
+async function load(){S=await api('/state');R=await api('/report');L=await api(`/ledger?from=${F}&to=${E}`);draw()}
+function draw(){
+ $('#tabs').innerHTML=['Dashboard','Ledger','Menu','Stock','Tables','Members','Staff','Settings'].map(t=>`<button class="tab ${t==tab?'sel':''}" onclick="tab='${t}';draw()">${t}</button>`).join('');
+ const mx=Math.max(1,...R.days.flatMap(d=>[d.sales,d.exp])),tm=Math.max(1,...R.top.map(t=>t[1])),low=S.stock.filter(x=>x.qty<=x.min),
+  ls=L.filter(e=>e.type=='sale').reduce((a,e)=>a+e.amount,0),le=L.filter(e=>e.type=='expense').reduce((a,e)=>a+e.amount,0),P=S.settings.printers;
+ const stat=(n,v)=>`<div class="card stat">${n}<b>${v}</b></div>`;
+ $('#app').innerHTML={
+ Dashboard:`<div class=stats>${stat('Sales today',rs(R.today.sales))}${stat('Expense today',rs(R.today.exp))}${stat('Profit today',rs(R.today.sales-R.today.exp))}${stat('Open orders',S.orders.length)}${stat('Occupied tables',S.tables.filter(t=>t.status=='occupied').length+'/'+S.tables.length)}${stat('Low stock',low.length)}</div>
+  <div class=card><h3>Last 7 days <span class=mut>(red sales, grey expense)</span></h3><div class=chart>${R.days.map(d=>`<div class=col><div class=bars><i style="height:${d.sales/mx*100}%" title="${d.sales}"></i><i class=ex style="height:${d.exp/mx*100}%" title="${d.exp}"></i></div><small>${d.d.slice(5)}</small></div>`).join('')}</div></div>
+  <div class=card><h3>Top items</h3>${R.top.map(t=>`<div>${t[0]} <span class=mut>×${t[1]}</span><div class=bar style="width:${t[1]/tm*100}%"></div></div>`).join('')||'<p class=mut>No sales yet</p>'}</div>
+  ${low.length?`<div class=card><h3 class=low>Low stock</h3>${low.map(x=>`${x.name}: ${x.qty} ${x.unit}`).join(' · ')}</div>`:''}`,
+ Ledger:`<div class=stats>${stat('Sales',rs(ls))}${stat('Expenses',rs(le))}${stat('Net',rs(ls-le))}</div>
+  <div class=card>From <input type=date value="${F}" onchange="F=this.value;load()"> to <input type=date value="${E}" onchange="E=this.value;load()">
+  <form onsubmit="exp(event)" style=margin-top:8px><input name=amount type=number placeholder="Expense amount" required>${sel('category','<option>Rent<option>Salary<option>Utilities<option>Purchase<option>Other')}<input name=note placeholder=Note><button>Add expense</button></form></div>
+  <div class=card>${TB(['Date','Type','Category','Note','Amount',''],L.map(e=>[e.date,e.type,e.category,e.note,`<span class=${e.type=='sale'?'in':'out'}>${e.type=='sale'?'+':'-'}${rs(e.amount)}</span>`,X('ledger',e.id)]))}</div>`,
+ Menu:`<div class=card>${fm('menu','<input name=name placeholder=Name required><input name=category placeholder=Category><input name=price type=number placeholder=Price required>'+sel('dept','<option value=kitchen>Kitchen (KOT)<option value=bar>Bar (BOT)')+sel('stockId','<option value="">No stock link'+S.stock.map(x=>`<option value=${x.id}>${x.name}`).join('')),'Add item')}
+  ${TB(['Item','Category','Dept','Price','',''],S.menu.map(m=>[m.name,m.category||'',m.dept,rs(m.price),`<button class=sm onclick="tg('${m.id}')">${m.available?'Available':'Hidden'}</button>`,X('menu',m.id)]))}</div>`,
+ Stock:`<div class=card>${fm('stock','<input name=name placeholder=Item required><input name=unit placeholder="Unit (pcs/kg)"><input name=qty type=number placeholder=Qty><input name=min type=number placeholder="Alert at">','Add stock')}
+  ${TB(['Item','Qty','Alert at','',''],S.stock.map(x=>[x.name,`<span class=${x.qty<=x.min?'low':''}>${x.qty} ${x.unit}</span>`,x.min,`<button class=sm onclick="rs_('${x.id}')">Restock</button>`,X('stock',x.id)]))}</div>`,
+ Tables:`<div class=card>${fm('tables','<input name=name placeholder="Table name" required>','Add table')} <a href=qr.html>Print table QR codes</a>
+  ${TB(['Table','Status',''],S.tables.map(t=>[t.name,t.status,t.status=='free'?X('tables',t.id):'']))}</div>`,
+ Members:`<div class=card>${fm('members','<input name=name placeholder=Name required><input name=phone placeholder=Phone><input name=discount type=number placeholder="Discount %">','Add member')}
+  ${TB(['Name','Phone','Discount',''],S.members.map(m=>[m.name,m.phone||'',m.discount+'%',X('members',m.id)]))}</div>`,
+ Staff:`<div class=card>${fm('users','<input name=name placeholder=Name required><input name=username placeholder=Username required><input name=password placeholder=Password required>'+sel('role','<option>waiter<option>kitchen<option>admin'),'Add staff')}
+  ${TB(['Name','Username','Role',''],S.users.map(u=>[u.name,u.username,`<span class=pill>${u.role}</span>`,X('users',u.id)]))}</div>`,
+ Settings:`<div class=card><h3>Restaurant &amp; printers</h3><form onsubmit="setg(event)"><div class=row>Public URL (inside QR)<input name=baseUrl value="${S.settings.baseUrl||''}" placeholder="https://menu.yourdomain.com" style=width:60%></div><input name=name value="${S.settings.name}" placeholder=Name> VAT % <input name=vat type=number value=${S.settings.vat} style=width:80px>
+  ${['kitchen','bar','bill'].map(k=>`<div class=row>${k=='kitchen'?'KOT':k=='bar'?'BOT':'Bill'} printer<span><input name=${k}Ip placeholder="IP e.g. 192.168.1.50" value="${(P[k]||{}).ip||''}"><input name=${k}Port type=number value=${(P[k]||{}).port||9100} style=width:80px></span></div>`).join('')}
+  <button class=full>Save</button></form><p class=mut>Network ESC/POS printers (port 9100) print automatically. No IP set: use the Print buttons (Kitchen page, bill receipt) with any printer installed on the PC.</p></div>`}[tab]}
+async function add(e,c){e.preventDefault();await api('/'+c,'POST',Object.fromEntries(new FormData(e.target)));toast('Saved');load()}
+async function exp(e){e.preventDefault();await api('/expense','POST',Object.fromEntries(new FormData(e.target)));toast('Expense added');load()}
+async function setg(e){e.preventDefault();await api('/settings','POST',Object.fromEntries(new FormData(e.target)));toast('Saved');load()}
+async function del(c,id){if(confirm('Delete?')){await api(`/${c}/${id}`,'DELETE');load()}}
+async function tg(id){await api(`/menu/${id}/toggle`,'POST');load()}
+async function rs_(id){const qty=prompt('Quantity to add');if(!qty)return;const cost=prompt('Total cost in Rs (0 if none)','0');await api(`/stock/${id}/restock`,'POST',{qty,cost});load()}
+load();
+</script>

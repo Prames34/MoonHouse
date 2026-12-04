@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Menu</title>
+<link rel=stylesheet href=app.css>
+<style>body{padding-bottom:84px}.bar2{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px}.li input,textarea{width:100%;margin:4px 0}</style>
+<header><div class=brand id=rn>Menu</div><div class=user id=tb></div></header>
+<main><div class=chips id=cats></div><div id=list></div><div class=card id=ord></div></main><div class=bar2 id=bar></div>
+<script>
+const K=new URLSearchParams(location.search).get('t'),$=s=>document.querySelector(s),rs=n=>'Rs '+Number(n).toLocaleString(),
+ esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let D,cart={},notes={},cat='All',view='menu',msg='',gnote='';
+const get=()=>fetch('/api/public/menu?t='+encodeURIComponent(K||''));
+async function load(){const r=await get();if(!r.ok){document.body.innerHTML='<main><div class=card>Invalid QR code. Please ask staff.</div></main>';return}D=await r.json();draw()}
+async function poll(){const r=await get();if(r.ok){D.order=(await r.json()).order;ord()}}
+function inc(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);draw()}
+function ord(){$('#ord').style.display=msg||D.order.length?'':'none';$('#ord').innerHTML=(msg?`<p class=in>${esc(msg)}</p>`:'')+(D.order.length?'<h3>Your orders</h3>'+D.order.map(i=>`<div class=row>${i.qty}× ${esc(i.name)}<span class="pill ${esc(i.status)}">${esc(i.status)}</span></div>`).join(''):'')}
+function draw(){
+ $('#rn').textContent=D.name;$('#tb').textContent='Table '+D.table;
+ const ids=Object.keys(cart).filter(i=>cart[i]>0),M=i=>D.menu.find(m=>m.id==i),total=ids.reduce((a,i)=>a+cart[i]*M(i).price,0),n=ids.reduce((a,i)=>a+cart[i],0),cats=['All',...new Set(D.menu.map(m=>m.category||'Other'))];
+ $('#cats').innerHTML=view=='menu'?cats.map(c=>`<button class="tab ${c==cat?'sel':''}" onclick="cat='${esc(c)}';draw()">${esc(c)}</button>`).join(''):'';
+ $('#list').innerHTML=view=='menu'?D.menu.filter(m=>cat=='All'||(m.category||'Other')==cat).map(m=>`<div class=card><div class=row><span><b>${esc(m.name)}</b><br><span class=mut>${rs(m.price)}</span></span><span><button class=sm onclick="inc('${m.id}',-1)">−</button> ${cart[m.id]||0} <button class=sm onclick="inc('${m.id}',1)">+</button></span></div></div>`).join(''):
+ `<div class=card><h3>Your order</h3>${ids.map(i=>`<div class=li><div class=row><span>${cart[i]}× ${esc(M(i).name)}</span><b>${rs(cart[i]*M(i).price)}</b></div><input placeholder="Note e.g. less spicy" maxlength=140 value="${esc(notes[i]||'')}" oninput="notes['${i}']=this.value"></div>`).join('')}<textarea id=gn placeholder="Anything else for the kitchen?" maxlength=200>${esc(gnote)}</textarea></div>`;
+ $('#bar').innerHTML=view=='menu'?`<span>${n} items · <b>${rs(total)}</b></span><button ${n?'':'disabled'} onclick="msg='';view='cart';draw()">Review order</button>`:`<button class=ghost onclick="gnote=$('#gn').value;view='menu';draw()">Back</button><b>${rs(total)}</b><button ${n?'':'disabled'} onclick="place()">Place order</button>`;
+ ord();
+}
+async function place(){gnote=$('#gn').value;const items=Object.keys(cart).filter(i=>cart[i]>0).map(i=>({menuId:i,qty:cart[i],note:notes[i]||''}));if(!items.length)return;
+ const r=await fetch('/api/public/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:K,items,note:gnote})}),d=await r.json().catch(()=>({}));
+ if(!r.ok)return alert(d.error||'Could not place order');
+ cart={};notes={};gnote='';view='menu';msg='Order sent to the kitchen. Thank you!';await poll();draw();
+}
+load();setInterval(poll,10000);
+</script>

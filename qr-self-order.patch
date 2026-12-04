@@ -1,0 +1,235 @@
+diff -ruN a/package.json b/package.json
+--- a/package.json	2026-12-04 09:37:24.484912856 +0000
++++ b/package.json	2026-12-04 09:37:24.529997444 +0000
+@@ -2,5 +2,5 @@
+   "name": "restoro",
+   "version": "1.0.0",
+   "scripts": { "start": "node server.js" },
+-  "dependencies": { "express": "^4.19.2", "socket.io": "^4.7.5" }
++  "dependencies": { "express": "^4.19.2", "socket.io": "^4.7.5", "qrcode": "^1.5.4" }
+ }
+diff -ruN a/public/admin.html b/public/admin.html
+--- a/public/admin.html	2026-12-04 09:37:24.484626701 +0000
++++ b/public/admin.html	2026-12-04 09:37:24.529950660 +0000
+@@ -26,13 +26,13 @@
+   ${TB(['Item','Category','Dept','Price','',''],S.menu.map(m=>[m.name,m.category||'',m.dept,rs(m.price),`<button class=sm onclick="tg('${m.id}')">${m.available?'Available':'Hidden'}</button>`,X('menu',m.id)]))}</div>`,
+  Stock:`<div class=card>${fm('stock','<input name=name placeholder=Item required><input name=unit placeholder="Unit (pcs/kg)"><input name=qty type=number placeholder=Qty><input name=min type=number placeholder="Alert at">','Add stock')}
+   ${TB(['Item','Qty','Alert at','',''],S.stock.map(x=>[x.name,`<span class=${x.qty<=x.min?'low':''}>${x.qty} ${x.unit}</span>`,x.min,`<button class=sm onclick="rs_('${x.id}')">Restock</button>`,X('stock',x.id)]))}</div>`,
+- Tables:`<div class=card>${fm('tables','<input name=name placeholder="Table name" required>','Add table')}
++ Tables:`<div class=card>${fm('tables','<input name=name placeholder="Table name" required>','Add table')} <a href=qr.html>Print table QR codes</a>
+   ${TB(['Table','Status',''],S.tables.map(t=>[t.name,t.status,t.status=='free'?X('tables',t.id):'']))}</div>`,
+  Members:`<div class=card>${fm('members','<input name=name placeholder=Name required><input name=phone placeholder=Phone><input name=discount type=number placeholder="Discount %">','Add member')}
+   ${TB(['Name','Phone','Discount',''],S.members.map(m=>[m.name,m.phone||'',m.discount+'%',X('members',m.id)]))}</div>`,
+  Staff:`<div class=card>${fm('users','<input name=name placeholder=Name required><input name=username placeholder=Username required><input name=password placeholder=Password required>'+sel('role','<option>waiter<option>kitchen<option>admin'),'Add staff')}
+   ${TB(['Name','Username','Role',''],S.users.map(u=>[u.name,u.username,`<span class=pill>${u.role}</span>`,X('users',u.id)]))}</div>`,
+- Settings:`<div class=card><h3>Restaurant &amp; printers</h3><form onsubmit="setg(event)"><input name=name value="${S.settings.name}" placeholder=Name> VAT % <input name=vat type=number value=${S.settings.vat} style=width:80px>
++ Settings:`<div class=card><h3>Restaurant &amp; printers</h3><form onsubmit="setg(event)"><div class=row>Public URL (inside QR)<input name=baseUrl value="${S.settings.baseUrl||''}" placeholder="https://menu.yourdomain.com" style=width:60%></div><input name=name value="${S.settings.name}" placeholder=Name> VAT % <input name=vat type=number value=${S.settings.vat} style=width:80px>
+   ${['kitchen','bar','bill'].map(k=>`<div class=row>${k=='kitchen'?'KOT':k=='bar'?'BOT':'Bill'} printer<span><input name=${k}Ip placeholder="IP e.g. 192.168.1.50" value="${(P[k]||{}).ip||''}"><input name=${k}Port type=number value=${(P[k]||{}).port||9100} style=width:80px></span></div>`).join('')}
+   <button class=full>Save</button></form><p class=mut>Network ESC/POS printers (port 9100) print automatically. No IP set: use the Print buttons (Kitchen page, bill receipt) with any printer installed on the PC.</p></div>`}[tab]}
+ async function add(e,c){e.preventDefault();await api('/'+c,'POST',Object.fromEntries(new FormData(e.target)));toast('Saved');load()}
+diff -ruN a/public/app.js b/public/app.js
+--- a/public/app.js	2026-12-04 09:37:24.484418698 +0000
++++ b/public/app.js	2026-12-04 09:37:24.529936184 +0000
+@@ -12,3 +12,4 @@
+   const L = { admin: [['Admin', 'admin.html'], ['Waiter', 'waiter.html'], ['Kitchen', 'kitchen.html']], waiter: [['Waiter', 'waiter.html']], kitchen: [['Kitchen', 'kitchen.html']] }[localStorage.role] || [];
+   document.body.insertAdjacentHTML('afterbegin', `<header><div class=brand>🍽 Restoro</div><nav>${L.map(([n, h]) => `<a href=${h} class="${location.pathname.endsWith(h) ? 'on' : ''}">${n}</a>`).join('')}</nav><div class=user>${localStorage.name}<button class=ghost onclick="localStorage.clear();location='/'">Logout</button></div></header>`);
+ }
++const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+diff -ruN a/public/kitchen.html b/public/kitchen.html
+--- a/public/kitchen.html	2026-12-04 09:37:24.484825188 +0000
++++ b/public/kitchen.html	2026-12-04 09:37:24.529970440 +0000
+@@ -8,11 +8,11 @@
+ async function draw(){S=await api('/state');
+  $('#tabs').innerHTML=['kitchen','bar'].map(d=>`<button class="tab ${d==D?'sel':''}" onclick="D='${d}';draw()">${d=='bar'?'Bar (BOT)':'Kitchen (KOT)'}</button>`).join('');
+  const os=S.orders.map(o=>({o,it:o.items.map((i,n)=>({...i,n})).filter(i=>(i.dept||'kitchen')==D)})).filter(x=>x.it.length);
+- $('#app').innerHTML=os.map(({o,it})=>`<div class="card k ${it.every(i=>i.status=='ready')?'done':''}"><div class=row><h3>${tn(o)}</h3><span class=mut>${Math.floor((Date.now()-o.createdAt)/60000)} min · ${o.waiter}</span></div>
+- ${it.map(i=>`<div class=row><span>${i.qty}× ${i.name}</span><span><span class="pill ${i.status}">${i.status}</span> ${NX[i.status]?`<button class=sm onclick="st('${o.id}',${i.n},'${NX[i.status][0]}')">${NX[i.status][1]}</button>`:''}</span></div>`).join('')}
++ $('#app').innerHTML=os.map(({o,it})=>`<div class="card k ${it.every(i=>i.status=='ready')?'done':''}"><div class=row><h3>${tn(o)}</h3><span class=mut>${Math.floor((Date.now()-o.createdAt)/60000)} min · ${esc(o.waiter)}</span></div>${(o.notes||[]).map(n=>`<div class=mut>Note: ${esc(n)}</div>`).join('')}
++ ${it.map(i=>`<div class=row><span>${i.qty}× ${i.name}${i.note?`<br><small class=mut>↳ ${esc(i.note)}</small>`:''}</span><span><span class="pill ${i.status}">${i.status}</span> ${NX[i.status]?`<button class=sm onclick="st('${o.id}',${i.n},'${NX[i.status][0]}')">${NX[i.status][1]}</button>`:''}</span></div>`).join('')}
+  <button class=sm onclick="pr('${o.id}')">Print ${ty()}</button></div>`).join('')||'<p class=mut>No open orders</p>'}
+ const st=(id,n,status)=>api(`/orders/${id}/items/${n}/status`,'POST',{status});
+ function pr(id){const o=S.orders.find(o=>o.id==id),it=o.items.filter(i=>(i.dept||'kitchen')==D),m=document.createElement('div');m.className='modal';
+- m.innerHTML=`<div class=card><pre>${S.settings.name}\n${ty()}  Table ${tn(o)}  ${new Date().toLocaleTimeString()}\n--------------------------------\n${it.map(i=>i.qty+' x '+i.name).join('\n')}</pre><div class=noprint><button onclick=print()>Print</button> <button class=ghost onclick="this.closest('.modal').remove()">Close</button></div></div>`;document.body.appendChild(m)}
++ m.innerHTML=`<div class=card><pre>${S.settings.name}\n${ty()}  Table ${tn(o)}  ${new Date().toLocaleTimeString()}\n--------------------------------\n${it.map(i=>esc(i.qty+' x '+i.name)+(i.note?'\n   * '+esc(i.note):'')).join('\n')}${(o.notes||[]).map(n=>'\nNOTE: '+esc(n)).join('')}</pre><div class=noprint><button onclick=print()>Print</button> <button class=ghost onclick="this.closest('.modal').remove()">Close</button></div></div>`;document.body.appendChild(m)}
+ live(draw);setInterval(draw,30000);
+ </script>
+diff -ruN a/public/m.html b/public/m.html
+--- a/public/m.html	1970-01-01 00:00:00.000000000 +0000
++++ b/public/m.html	2026-12-04 09:37:24.529987138 +0000
+@@ -0,0 +1,31 @@
++<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Menu</title>
++<link rel=stylesheet href=app.css>
++<style>body{padding-bottom:84px}.bar2{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px}.li input,textarea{width:100%;margin:4px 0}</style>
++<header><div class=brand id=rn>Menu</div><div class=user id=tb></div></header>
++<main><div class=chips id=cats></div><div id=list></div><div class=card id=ord></div></main><div class=bar2 id=bar></div>
++<script>
++const K=new URLSearchParams(location.search).get('t'),$=s=>document.querySelector(s),rs=n=>'Rs '+n,
++ esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
++let D,cart={},notes={},cat='All',view='menu',msg='',gnote='';
++const get=()=>fetch('/api/public/menu?t='+encodeURIComponent(K));
++async function load(){const r=await get();if(!r.ok){document.body.innerHTML='<main><div class=card>Invalid QR code. Please ask staff.</div></main>';return}D=await r.json();draw()}
++async function poll(){const r=await get();if(r.ok){D.order=(await r.json()).order;ord()}}
++function inc(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);draw()}
++function ord(){$('#ord').style.display=msg||D.order.length?'':'none';
++ $('#ord').innerHTML=(msg?`<p class=in>${msg}</p>`:'')+(D.order.length?'<h3>Your orders</h3>'+D.order.map(i=>`<div class=row>${i.qty}× ${esc(i.name)}<span class="pill ${i.status}">${i.status}</span></div>`).join(''):'')}
++function draw(){
++ $('#rn').textContent=D.name;$('#tb').textContent='Table '+D.table;
++ const ids=Object.keys(cart).filter(i=>cart[i]>0),M=i=>D.menu.find(m=>m.id==i),tot=ids.reduce((a,i)=>a+cart[i]*M(i).price,0),n=ids.reduce((a,i)=>a+cart[i],0),
++  cats=['All',...new Set(D.menu.map(m=>m.category||'Other'))];
++ $('#cats').innerHTML=view=='menu'?cats.map(c=>`<button class="tab ${c==cat?'sel':''}" onclick="cat='${c}';draw()">${esc(c)}</button>`).join(''):'';
++ $('#list').innerHTML=view=='menu'?D.menu.filter(m=>cat=='All'||(m.category||'Other')==cat).map(m=>`<div class=card><div class=row><span><b>${esc(m.name)}</b><br><span class=mut>${rs(m.price)}</span></span><span><button class=sm onclick="inc('${m.id}',-1)">−</button> ${cart[m.id]||0} <button class=sm onclick="inc('${m.id}',1)">+</button></span></div></div>`).join('')
++ :`<div class=card><h3>Your order</h3>${ids.map(i=>`<div class=li><div class=row><span>${cart[i]}× ${esc(M(i).name)}</span><b>${rs(cart[i]*M(i).price)}</b></div><input placeholder="Note e.g. less spicy" maxlength=140 value="${esc(notes[i]||'')}" oninput="notes['${i}']=this.value"></div>`).join('')}<textarea id=gn placeholder="Anything else for the kitchen?" maxlength=200>${esc(gnote)}</textarea></div>`;
++ $('#bar').innerHTML=view=='menu'?`<span>${n} items · <b>${rs(tot)}</b></span><button ${n?'':'disabled'} onclick="msg='';view='cart';draw()">Review order</button>`
++ :`<button class=ghost onclick="gnote=$('#gn').value;view='menu';draw()">Back</button><b>${rs(tot)}</b><button onclick="place()">Place order</button>`;
++ ord()}
++async function place(){gnote=$('#gn').value;const items=Object.keys(cart).filter(i=>cart[i]>0).map(i=>({menuId:i,qty:cart[i],note:notes[i]||''}));if(!items.length)return;
++ const r=await fetch('/api/public/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:K,items,note:gnote})}),d=await r.json().catch(()=>({}));
++ if(!r.ok)return alert(d.error||'Could not place order');
++ cart={};notes={};gnote='';view='menu';msg='Order sent to the kitchen. Thank you!';await poll();draw()}
++load();setInterval(poll,10000);
++</script>
+diff -ruN a/public/qr.html b/public/qr.html
+--- a/public/qr.html	1970-01-01 00:00:00.000000000 +0000
++++ b/public/qr.html	2026-12-04 09:37:24.529980071 +0000
+@@ -0,0 +1,12 @@
++<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Table QR codes</title>
++<link rel=stylesheet href=app.css>
++<style>.qg{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}.qc{text-align:center;break-inside:avoid;border:2px solid #111;border-radius:12px;padding:14px;background:#fff}.qc svg{width:100%;height:auto}.qc h2{margin:6px 0}
++@media print{body *{visibility:visible!important}header,.noprint{display:none!important}body{background:#fff}.qg{grid-template-columns:repeat(2,1fr)}}</style>
++<main><div class="card noprint"><button onclick=print()>Print all</button> <span id=w class=mut></span></div><div class=qg id=g></div></main>
++<script src=app.js></script>
++<script>
++guard('admin');head();
++api('/qr').then(d=>{
++ if(/localhost|127\.0\.0\.1/.test(d.base))$('#w').innerHTML='<b style=color:#e11d48>Set Public URL in Admin &gt; Settings before printing. QR now points to '+esc(d.base)+'</b>';
++ $('#g').innerHTML=d.tables.map(t=>`<div class=qc><b>${esc(d.name)}</b>${t.svg}<h2>${esc(t.name)}</h2><div>Scan to view menu &amp; order</div></div>`).join('')});
++</script>
+diff -ruN a/public/waiter.html b/public/waiter.html
+--- a/public/waiter.html	2026-12-04 09:37:24.484758168 +0000
++++ b/public/waiter.html	2026-12-04 09:37:24.529960971 +0000
+@@ -21,7 +21,7 @@
+   sub=o?o.items.reduce((a,i)=>a+i.price*i.qty,0):0,d=Math.round(sub*disc/100),vat=Math.round((sub-d)*S.settings.vat/100);
+  $('#panel').innerHTML=`<h3>${tname()}</h3>
+  ${nw.length?`<h4>New items</h4>${nw.map(i=>`<div class=row>${i.name}<span><button class=sm onclick="inc('${i.id}',-1)">−</button> ${i.qty} <button class=sm onclick="inc('${i.id}',1)">+</button></span></div>`).join('')}<button class=full onclick=send()>Send to kitchen</button>`:''}
+- <h4 style=margin-top:14px>Ordered</h4>${o?o.items.map(i=>`<div class=row>${i.qty}× ${i.name}<span class="pill ${i.status}">${i.status}</span></div>`).join(''):'<p class=mut>Nothing yet</p>'}
++ <h4 style=margin-top:14px>Ordered</h4>${o&&o.notes?o.notes.map(n=>`<p class=mut>Note: ${esc(n)}</p>`).join(''):''}${o?o.items.map(i=>`<div class=row>${i.qty}× ${i.name}${i.note?` <small class=mut>(${esc(i.note)})</small>`:''}<span class="pill ${i.status}">${i.status}</span></div>`).join(''):'<p class=mut>Nothing yet</p>'}
+  ${o?`<div class=sum><div class=row>Subtotal<b>${rs(sub)}</b></div><div class=row>Member<select onchange="mem(this.value)"><option value="">None</option>${S.members.map(m=>`<option value="${m.id}" ${M==m.id?'selected':''}>${m.name} (${m.discount}%)</option>`).join('')}</select></div><div class=row>Discount %<input type=number min=0 max=100 value=${disc} onchange="disc=+this.value;panel()" style=width:70px></div><div class=row>VAT ${S.settings.vat}%<b>${rs(vat)}</b></div><div class="row tot">Total<b>${rs(sub-d+vat)}</b></div><div class=row>Move to<select onchange="mv('${o.id}',this.value)"><option value="">Free table</option>${S.tables.filter(t=>t.status=='free').map(t=>`<option value="${t.id}">${t.name}</option>`).join('')}</select></div><button class=full onclick="pay('${o.id}')">Bill &amp; pay</button></div>`:''}`}
+ function pick(id){T=id;cart={};disc=0;M='';draw()}
+ function mem(v){M=v;const m=S.members.find(x=>x.id==v);disc=m?m.discount:0;panel()}
+diff -ruN a/server.js b/server.js
+--- a/server.js	2026-12-04 09:37:24.485065221 +0000
++++ b/server.js	2026-12-04 09:37:24.530003760 +0000
+@@ -1,4 +1,5 @@
+ const net = require('net');
++const QRCode = require('qrcode');
+ const express = require('express'), http = require('http'), fs = require('fs'), crypto = require('crypto');
+ const app = express(), srv = http.createServer(app), io = require('socket.io')(srv);
+ app.use(express.json());
+@@ -19,6 +20,9 @@
+ Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'Restoro', vat: 13, printers: {} } });
+ db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
+ const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
++const newTok = () => crypto.randomBytes(9).toString('base64url');
++// permanent per-table QR token: created once, never regenerated
++if (db.tables.some(t => !t.qr)) { db.tables.forEach(t => { t.qr = t.qr || newTok(); }); save(); }
+ 
+ // Auth: token -> user. admin passes every role check.
+ const sessions = new Map();
+@@ -46,7 +50,7 @@
+ app.post(C, auth('admin'), (q, s) => {
+   const c = q.params.c, b = { ...q.body, id: id() };
+   if (c === 'menu') { b.price = +b.price; b.available = true; }
+-  if (c === 'tables') b.status = 'free';
++  if (c === 'tables') { b.status = 'free'; b.qr = newTok(); }
+   if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; }
+   if (c === 'members') b.discount = +b.discount || 0;
+   if (c === 'users') b.password = hash(b.password);
+@@ -60,20 +64,25 @@
+ });
+ 
+ // Waiter: place order (adds to table's open order), pay
+-app.post('/api/orders', auth('waiter'), (q, s) => {
+-  const t = db.tables.find(t => t.id === q.body.tableId); if (!t) return s.sendStatus(400);
+-  const items = (q.body.items || []).map(i => {
++const clean = (v, n) => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n);
++function placeOrder(t, raw, by, note) {
++  const items = (Array.isArray(raw) ? raw : []).slice(0, 50).map(i => {
+     const m = db.menu.find(m => m.id === i.menuId && m.available);
+-    return m && { menuId: m.id, name: m.name, price: m.price, qty: Math.max(1, +i.qty | 0), dept: m.dept, status: 'pending' };
++    return m && { menuId: m.id, name: m.name, price: m.price, qty: Math.min(50, Math.max(1, +i.qty | 0)), dept: m.dept, note: clean(i.note, 140), status: 'pending' };
+   }).filter(Boolean);
+-  if (!items.length) return s.sendStatus(400);
++  if (!items.length) return false;
+   let o = db.orders.find(o => o.tableId === t.id && !o.paid);
+-  if (!o) db.orders.push(o = { id: id(), tableId: t.id, waiter: q.user.name, items: [], paid: false, createdAt: Date.now() });
++  if (!o) db.orders.push(o = { id: id(), tableId: t.id, waiter: by, items: [], paid: false, createdAt: Date.now() });
++  note = clean(note, 200); if (note) (o.notes = o.notes || []).push(note);
+   o.items.push(...items); t.status = 'occupied';
+   items.forEach(i => { const m = db.menu.find(m => m.id === i.menuId), st = m && db.stock.find(x => x.id === m.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty); });
+   save();
+-  ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) printRaw(db.settings.printers[d], ticket(d === 'bar' ? 'BOT' : 'KOT', t.name, it)); });
+-  s.json({ ok: 1 });
++  ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) printRaw(db.settings.printers[d], ticket(d === 'bar' ? 'BOT' : 'KOT', t.name, it, note)); });
++  return true;
++}
++app.post('/api/orders', auth('waiter'), (q, s) => {
++  const t = db.tables.find(t => t.id === q.body.tableId); if (!t) return s.sendStatus(400);
++  placeOrder(t, q.body.items, q.user.name, q.body.note) ? s.json({ ok: 1 }) : s.sendStatus(400);
+ });
+ app.post('/api/orders/:id/pay', auth('waiter'), (q, s) => {
+   const o = db.orders.find(o => o.id === q.params.id); if (!o) return s.sendStatus(404);
+@@ -83,7 +92,7 @@
+   const t = db.tables.find(t => t.id === o.tableId); if (t) t.status = 'free';
+   const mb = db.members.find(m => m.id === q.body.memberId); o.member = mb && mb.name;
+   db.ledger.push({ id: id(), type: 'sale', amount: o.total, category: 'Sales', note: 'Table ' + (t && t.name) + (o.member ? ' · ' + o.member : ''), date: day(Date.now()), ts: Date.now() });
+-  printRaw(db.settings.printers.bill, ticket('BILL', t && t.name, o.items) + `\n--------------------------------\nSubtotal ${o.sub}\nDiscount ${o.disc}\nVAT ${o.vat}\nTOTAL ${o.total}`);
++  printRaw(db.settings.printers.bill, ticket('BILL', t && t.name, o.items.map(i => ({ ...i, note: '' }))) + `\n--------------------------------\nSubtotal ${o.sub}\nDiscount ${o.disc}\nVAT ${o.vat}\nTOTAL ${o.total}`);
+   save(); s.json({ ok: 1, order: o });
+ });
+ 
+@@ -96,7 +105,7 @@
+ 
+ // ---- printing (network ESC/POS, port 9100) ----
+ const day = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+-const ticket = (ty, tb, it) => `${db.settings.name}\n${ty}  Table ${tb}  ${new Date().toLocaleTimeString()}\n--------------------------------\n` + it.map(i => `${i.qty} x ${i.name}`).join('\n');
++const ticket = (ty, tb, it, note) => `${db.settings.name}\n${ty}  Table ${tb}  ${new Date().toLocaleTimeString()}\n--------------------------------\n` + it.map(i => `${i.qty} x ${i.name}` + (i.note ? `\n   * ${i.note}` : '')).join('\n') + (note ? `\nNOTE: ${note}` : '');
+ function printRaw(p, text) {
+   return new Promise(r => {
+     if (!p || !p.ip) return r(false);
+@@ -121,6 +130,7 @@
+ });
+ app.post('/api/settings', auth('admin'), (q, s) => {
+   const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'Restoro'; db.settings.vat = +b.vat || 0;
++  db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
+   for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
+   save(); s.json({ ok: 1 });
+ });
+@@ -137,5 +147,28 @@
+   s.json({ today: { sales: sum('sale', td), exp: sum('expense', td) }, days, top: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5) });
+ });
+ 
++// ---- QR self-order (public: no login, table resolved from QR token) ----
++const hits = {}, byQr = k => db.tables.find(t => t.qr === k);
++app.get('/api/qr', auth('admin'), async (q, s) => {
++  const base = db.settings.baseUrl || (q.protocol + '://' + q.get('host'));
++  s.json({ base, name: db.settings.name, tables: await Promise.all(db.tables.map(async t => {
++    const url = `${base}/m.html?t=${t.qr}`;
++    return { id: t.id, name: t.name, url, svg: await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) };
++  })) });
++});
++app.get('/api/public/menu', (q, s) => {
++  const t = byQr(q.query.t); if (!t) return s.sendStatus(404);
++  const o = db.orders.find(o => o.tableId === t.id && !o.paid);
++  s.json({ table: t.name, name: db.settings.name,
++    menu: db.menu.filter(m => m.available).map(({ id, name, category, price }) => ({ id, name, category, price })),
++    order: o ? o.items.map(i => ({ qty: i.qty, name: i.name, status: i.status })) : [] });
++});
++app.post('/api/public/order', (q, s) => {
++  const t = byQr(q.body.t); if (!t) return s.sendStatus(404);
++  if (Date.now() - (hits[t.id] || 0) < 15000) return s.status(429).json({ error: 'Please wait a few seconds before ordering again' });
++  if (!placeOrder(t, q.body.items, 'Customer (QR)', q.body.note)) return s.sendStatus(400);
++  hits[t.id] = Date.now(); s.json({ ok: 1 });
++});
++
+ const P = process.env.PORT || 80;
+ srv.listen(P, () => console.log('http://localhost:' + P));

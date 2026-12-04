@@ -1,0 +1,18 @@
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>Kitchen / Bar</title>
+<link rel=stylesheet href=app.css><main><div class=chips id=tabs></div><div class=kg id=app></div></main>
+<script src=/socket.io/socket.io.js></script><script src=app.js></script>
+<script>
+guard('kitchen');head();
+let D='kitchen',S;const NX={pending:['preparing','Start'],preparing:['ready','Ready']};
+const tn=o=>(S.tables.find(t=>t.id==o.tableId)||{}).name,ty=()=>D=='bar'?'BOT':'KOT';
+async function draw(){S=await api('/state');
+ $('#tabs').innerHTML=['kitchen','bar'].map(d=>`<button class="tab ${d==D?'sel':''}" onclick="D='${d}';draw()">${d=='bar'?'Bar (BOT)':'Kitchen (KOT)'}</button>`).join('');
+ const os=S.orders.map(o=>({o,it:o.items.map((i,n)=>({...i,n})).filter(i=>(i.dept||'kitchen')==D)})).filter(x=>x.it.length);
+ $('#app').innerHTML=os.map(({o,it})=>`<div class="card k ${it.every(i=>i.status=='ready')?'done':''}"><div class=row><h3>${tn(o)}</h3><span class=mut>${Math.floor((Date.now()-o.createdAt)/60000)} min · ${esc(o.waiter)}</span></div>${(o.notes||[]).map(n=>`<div class=mut>Note: ${esc(n)}</div>`).join('')}
+ ${it.map(i=>`<div class=row><span>${i.qty}× ${esc(i.name)}${i.note?`<br><small class=mut>↳ ${esc(i.note)}</small>`:''}</span><span><span class="pill ${i.status}">${i.status}</span> ${NX[i.status]?`<button class=sm onclick="st('${o.id}',${i.n},'${NX[i.status][0]}')">${NX[i.status][1]}</button>`:''}</span></div>`).join('')}
+ <button class=sm onclick="pr('${o.id}')">Print ${ty()}</button></div>`).join('')||'<p class=mut>No open orders</p>'}
+const st=(id,n,status)=>api(`/orders/${id}/items/${n}/status`,'POST',{status});
+function pr(id){const o=S.orders.find(o=>o.id==id),it=o.items.filter(i=>(i.dept||'kitchen')==D),m=document.createElement('div');m.className='modal';
+ m.innerHTML=`<div class=card><pre>${S.settings.name}\n${ty()}  Table ${tn(o)}  ${new Date().toLocaleTimeString()}\n--------------------------------\n${it.map(i=>esc(i.qty+' x '+i.name)+(i.note?'\n   * '+esc(i.note):'')).join('\n')}${(o.notes||[]).map(n=>'\nNOTE: '+esc(n)).join('')}</pre><div class=noprint><button onclick=print()>Print</button> <button class=ghost onclick="this.closest('.modal').remove()">Close</button></div></div>`;document.body.appendChild(m)}
+live(draw);setInterval(draw,30000);
+</script>
