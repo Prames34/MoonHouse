@@ -21,6 +21,7 @@ let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
 Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
 db.settings.baseUrl = db.settings.baseUrl || '';
 db.settings.developer = db.settings.developer || db.settings.name || 'MoonHouse';
+db.printJobs = db.printJobs || [];
 db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
 const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
 const newQrToken = () => crypto.randomBytes(18).toString('base64url');
@@ -88,7 +89,7 @@ function placeOrder(t, rawItems, waiter, note) {
   o.items.push(...items); t.status = 'occupied';
   items.forEach(i => { const m = db.menu.find(m => m.id === i.menuId), st = m && db.stock.find(x => x.id === m.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty); });
   save();
-  ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) printRaw(db.settings.printers[d], ticket(d === 'bar' ? 'BOT' : 'KOT', t.name, it, note)); });
+  ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) dispatchTicket(d, t.name, it, note); });
   return true;
 }
 app.post('/api/orders', auth('waiter'), (q, s) => {
@@ -124,6 +125,19 @@ function printRaw(p, text) {
     c.on('error', () => r(false)); c.on('close', () => r(true)); c.setTimeout(3000, () => { c.destroy(); r(false); });
   });
 }
+function dispatchTicket(dept, table, items, note) {
+  const printer = db.settings.printers[dept];
+  const content = ticket(dept === 'bar' ? 'BOT' : 'KOT', table, items, note);
+  if (!printer || !printer.ip) return;
+  // With a public URL configured, the server is hosted remotely (for example on Render).
+  // Queue the ticket for the local print agent instead of trying to reach a private LAN IP.
+  if (db.settings.baseUrl) {
+    db.printJobs.push({ id: id(), dept, ip: printer.ip, port: printer.port || 9100, content, createdAt: Date.now(), claimedAt: 0 });
+    save();
+    return;
+  }
+  printRaw(printer, content);
+}
 
 // ---- ledger, stock, settings, table move ----
 app.get('/api/ledger', auth('admin'), (q, s) => s.json(db.ledger.filter(e => (!q.query.from || e.date >= q.query.from) && (!q.query.to || e.date <= q.query.to)).slice().reverse()));
@@ -145,6 +159,23 @@ app.post('/api/settings', auth('admin'), (q, s) => {
   db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
   for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
   save(); s.json({ ok: 1 });
+});
+app.get('/api/print/jobs', auth('admin'), (q, s) => {
+  const now = Date.now(), jobs = db.printJobs.filter(j => !j.claimedAt || now - j.claimedAt > 30000).slice(0, 10);
+  jobs.forEach(j => { j.claimedAt = now; });
+  if (jobs.length) save();
+  s.json(jobs);
+});
+app.post('/api/print/jobs/:id/ack', auth('admin'), (q, s) => {
+  const before = db.printJobs.length;
+  db.printJobs = db.printJobs.filter(j => j.id !== q.params.id);
+  if (db.printJobs.length !== before) save();
+  s.json({ ok: 1 });
+});
+app.post('/api/print/jobs/:id/retry', auth('admin'), (q, s) => {
+  const job = db.printJobs.find(j => j.id === q.params.id);
+  if (!job) return s.sendStatus(404);
+  job.claimedAt = 0; save(); s.json({ ok: 1 });
 });
 app.post('/api/orders/:id/move', auth('waiter'), (q, s) => {
   const o = db.orders.find(o => o.id === q.params.id && !o.paid), n = db.tables.find(t => t.id === q.body.tableId && t.status === 'free');
