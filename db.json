@@ -159,7 +159,11 @@
  "settings": {
   "name": "MoonHouse",
   "vat": 13,
-  "printers": {},
+  "printers": {
+   "bill": { "ip": "127.0.0.1", "port": 9100 },
+   "kitchen": { "ip": "127.0.0.1", "port": 9100 },
+   "bar": { "ip": "127.0.0.1", "port": 9100 }
+  },
   "baseUrl": "",
   "developer": "MoonHouse"
  },
