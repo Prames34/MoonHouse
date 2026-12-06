@@ -18,11 +18,15 @@ let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
     .map(([name, category, price]) => ({ id: id(), name, category, price, available: true })),
   orders: []
 };
-Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
+Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], rooms: db.rooms || [], reservations: db.reservations || [], tableReservations: db.tableReservations || [], feedback: db.feedback || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
 db.settings.baseUrl = db.settings.baseUrl || '';
 db.settings.developer = db.settings.developer || db.settings.name || 'MoonHouse';
+db.settings.fonepayMerchant = db.settings.fonepayMerchant || '';
+db.settings.fonepayQrUrl = db.settings.fonepayQrUrl || '';
 db.printJobs = db.printJobs || [];
-db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); });
+db.invoiceSeq = db.invoiceSeq || 0;
+db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); if (!Number.isFinite(+m.stockQty)) m.stockQty = m.stockId ? 1 : 0; });
+db.stock.forEach(x => { x.unitCost = +x.unitCost || 0; });
 const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
 const newQrToken = () => crypto.randomBytes(18).toString('base64url');
 if (db.tables.some(t => !t.qr)) {
@@ -53,17 +57,24 @@ app.post('/api/login', (q, s) => {
 });
 
 app.get('/api/state', auth(), (q, s) => s.json({
-  tables: db.tables, menu: db.menu, stock: db.stock, members: db.members, settings: db.settings, orders: db.orders.filter(o => !o.paid),
+  tables: db.tables, menu: db.menu, stock: db.stock, members: db.members, rooms: db.rooms, reservations: db.reservations, tableReservations: db.tableReservations, feedback: db.feedback, settings: db.settings, orders: db.orders.filter(o => !o.paid),
   users: q.user.role === 'admin' ? db.users.map(({ password, ...u }) => u) : []
 }));
+app.get('/api/orders/history', auth('admin','waiter'), (q, s) => {
+  const query = cleanText(q.query.q, 80).toLowerCase();
+  const rows = db.orders.filter(o => q.query.status === 'open' ? !o.paid : q.query.status === 'paid' ? o.paid : true)
+    .filter(o => !query || [o.invoiceNo, o.id, o.waiter, o.tableName, o.paymentRef, ...(o.items||[]).map(i=>i.name)].some(v=>String(v||'').toLowerCase().includes(query)))
+    .sort((a,b)=>(b.paidAt||b.createdAt)-(a.paidAt||a.createdAt));
+  s.json(rows.map(o=>({ ...o, tableName:o.tableName || (db.tables.find(t=>t.id===o.tableId)||{}).name || 'Takeaway', invoiceNo:o.invoiceNo || `INV-${new Date(o.paidAt||o.createdAt).getFullYear()}-${o.id.toUpperCase()}` })));
+});
 
 // Admin CRUD: menu, tables, users
 const C = '/api/:c(menu|tables|users|stock|members)';
 app.post(C, auth('admin'), (q, s) => {
   const c = q.params.c, b = { ...q.body, id: id() };
-  if (c === 'menu') { b.price = +b.price; b.available = true; }
+  if (c === 'menu') { b.price = +b.price; b.stockQty = Math.max(0, +b.stockQty || 0); b.available = true; }
   if (c === 'tables') { b.status = 'free'; b.qr = newQrToken(); }
-  if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; }
+  if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; b.unitCost = Math.max(0, +b.unitCost || 0); }
   if (c === 'members') b.discount = +b.discount || 0;
   if (c === 'users') b.password = hash(b.password);
   db[c].push(b); save(); s.json({ ok: 1 });
@@ -80,14 +91,15 @@ const cleanText = (v, max) => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').t
 function placeOrder(t, rawItems, waiter, note) {
   const items = (Array.isArray(rawItems) ? rawItems : []).slice(0, 50).filter(i => i && typeof i === 'object').map(i => {
     const m = db.menu.find(m => m.id === i.menuId && m.available);
-    return m && { menuId: m.id, name: m.name, price: m.price, qty: Math.min(50, Math.max(1, +i.qty | 0)), dept: m.dept, note: cleanText(i.note, 140), status: 'pending' };
+    const qty = Math.min(50, Math.max(1, +i.qty | 0)), st = m && db.stock.find(x => x.id === m.stockId), stockQty = st ? Math.max(0, +m.stockQty || 0) : 0;
+    return m && { menuId: m.id, name: m.name, price: m.price, qty, dept: m.dept, note: cleanText(i.note, 140), status: 'pending', stockQty, cost: st ? stockQty * (+st.unitCost || 0) : 0 };
   }).filter(Boolean);
   if (!items.length) return false;
   let o = db.orders.find(o => o.tableId === t.id && !o.paid);
   if (!o) db.orders.push(o = { id: id(), tableId: t.id, waiter, items: [], paid: false, createdAt: Date.now() });
   note = cleanText(note, 200); if (note) (o.notes = o.notes || []).push(note);
   o.items.push(...items); t.status = 'occupied';
-  items.forEach(i => { const m = db.menu.find(m => m.id === i.menuId), st = m && db.stock.find(x => x.id === m.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty); });
+  items.forEach(i => { const m = db.menu.find(m => m.id === i.menuId), st = m && db.stock.find(x => x.id === m.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty * i.stockQty); });
   save();
   ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) dispatchTicket(d, t.name, it, note); });
   return true;
@@ -98,14 +110,29 @@ app.post('/api/orders', auth('waiter'), (q, s) => {
 });
 app.post('/api/orders/:id/pay', auth('waiter'), (q, s) => {
   const o = db.orders.find(o => o.id === q.params.id); if (!o) return s.sendStatus(404);
-  o.paid = true; o.paidAt = Date.now(); o.sub = o.items.reduce((a, i) => a + i.price * i.qty, 0);
+  if (o.paid) return s.status(409).json({ error: 'This order has already been paid' });
+  const paymentMethod = ['cash','fonepay','card'].includes(q.body.paymentMethod) ? q.body.paymentMethod : 'cash';
+  const paymentRef = cleanText(q.body.paymentRef, 80);
+  if (paymentMethod === 'fonepay' && !paymentRef) return s.status(400).json({ error: 'Enter the Fonepay transaction reference after confirming payment' });
+  const sub = o.items.reduce((a, i) => a + i.price * i.qty, 0);
   const d = Math.min(100, Math.max(0, +q.body.discount || 0));
-  o.disc = Math.round(o.sub * d / 100); o.vat = Math.round((o.sub - o.disc) * db.settings.vat / 100); o.total = o.sub - o.disc + o.vat;
+  const discount = Math.round(sub * d / 100), vat = Math.round((sub - discount) * db.settings.vat / 100), total = sub - discount + vat;
+  const received = paymentMethod === 'cash' ? (+q.body.cashReceived || total) : total;
+  if (paymentMethod === 'cash' && received < total) return s.status(400).json({ error: 'Cash received must cover the invoice total' });
+  o.paid = true; o.paidAt = Date.now(); o.sub = sub; o.disc = discount; o.vat = vat; o.total = total;
+  o.paymentMethod = paymentMethod; o.paymentRef = paymentRef; o.cashReceived = received;
+  o.changeDue = Math.max(0, o.cashReceived - o.total); o.invoiceNo = `INV-${new Date(o.paidAt).getFullYear()}-${String(++db.invoiceSeq).padStart(6,'0')}`;
   const t = db.tables.find(t => t.id === o.tableId); if (t) t.status = 'free';
+  o.tableName = t && t.name || 'Takeaway';
   const mb = db.members.find(m => m.id === q.body.memberId); o.member = mb && mb.name;
-  db.ledger.push({ id: id(), type: 'sale', amount: o.total, category: 'Sales', note: 'Table ' + (t && t.name) + (o.member ? ' · ' + o.member : ''), date: day(Date.now()), ts: Date.now() });
-  printRaw(db.settings.printers.bill, ticket('BILL', t && t.name, o.items.map(i => ({ ...i, note: '' }))) + `\n--------------------------------\nSubtotal ${o.sub}\nDiscount ${o.disc}\nVAT ${o.vat}\nTOTAL ${o.total}`);
+  db.ledger.push({ id: id(), type: 'sale', amount: o.total, category: 'Sales', paymentMethod, note: `${o.invoiceNo} - Table ${o.tableName}${o.member ? ' - ' + o.member : ''}`, date: day(Date.now()), ts: Date.now() });
+  printRaw(db.settings.printers.bill, invoiceText(o));
   save(); s.json({ ok: 1, order: o });
+});
+app.post('/api/orders/:id/print-invoice', auth('waiter'), (q, s) => {
+  const o = db.orders.find(x => x.id === q.params.id && x.paid);
+  if (!o) return s.sendStatus(404);
+  printRaw(db.settings.printers.bill, invoiceText(o)); s.json({ ok: 1 });
 });
 
 // Kitchen: item status
@@ -118,6 +145,13 @@ app.post('/api/orders/:id/items/:i/status', auth('kitchen'), (q, s) => {
 // ---- printing (network ESC/POS, port 9100) ----
 const day = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const ticket = (ty, tb, it, note) => `${db.settings.name}\n${ty}  Table ${tb}  ${new Date().toLocaleTimeString()}\n--------------------------------\n` + it.map(i => `${i.qty} x ${i.name}` + (i.note ? `\n   * ${i.note}` : '')).join('\n') + (note ? `\nNOTE: ${note}` : '');
+function invoiceText(o) {
+  const name = o.tableName || (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway';
+  return `${db.settings.name}\nTAX INVOICE\nInvoice: ${o.invoiceNo}\nDate: ${new Date(o.paidAt).toLocaleString()}\nTable: ${name}  Staff: ${o.waiter}\n--------------------------------\n` +
+    o.items.map(i => `${i.qty} x ${i.name}  ${i.price * i.qty}`).join('\n') +
+    `\n--------------------------------\nSubtotal ${o.sub}\nDiscount ${o.disc}\nVAT ${o.vat}\nTOTAL ${o.total}\nPayment: ${(o.paymentMethod || 'cash').toUpperCase()}` +
+    (o.paymentRef ? `\nFonepay reference: ${o.paymentRef}` : '') + (o.changeDue ? `\nCash received ${o.cashReceived}\nChange ${o.changeDue}` : '') + '\n\nThank you!';
+}
 function printRaw(p, text) {
   return new Promise(r => {
     if (!p || !p.ip) return r(false);
@@ -149,6 +183,7 @@ app.post('/api/expense', auth('admin'), (q, s) => {
 app.delete('/api/ledger/:id', auth('admin'), (q, s) => { db.ledger = db.ledger.filter(e => e.id !== q.params.id); save(); s.json({ ok: 1 }); });
 app.post('/api/stock/:id/restock', auth('admin'), (q, s) => {
   const st = db.stock.find(x => x.id === q.params.id), n = +q.body.qty, c = +q.body.cost || 0; if (!st || !(n > 0)) return s.sendStatus(400);
+  const oldQty = st.qty; if (c > 0) st.unitCost = ((oldQty * (+st.unitCost || 0)) + c) / (oldQty + n);
   st.qty += n;
   if (c > 0) db.ledger.push({ id: id(), type: 'expense', amount: c, category: 'Stock purchase', note: `${st.name} +${n}`, date: day(Date.now()), ts: Date.now() });
   save(); s.json({ ok: 1 });
@@ -157,6 +192,9 @@ app.post('/api/settings', auth('admin'), (q, s) => {
   const b = q.body, p = db.settings.printers; db.settings.name = b.name || 'MoonHouse'; db.settings.vat = +b.vat || 0;
   db.settings.developer = String(b.developer || '').trim().slice(0, 100) || db.settings.name;
   db.settings.baseUrl = String(b.baseUrl || '').trim().replace(/\/+$/, '');
+  db.settings.fonepayMerchant = cleanText(b.fonepayMerchant, 100);
+  const qrUrl = String(b.fonepayQrUrl || '').trim();
+  db.settings.fonepayQrUrl = /^https:\/\//i.test(qrUrl) ? qrUrl.slice(0, 500) : '';
   for (const k of ['kitchen', 'bar', 'bill']) p[k] = { ip: b[k + 'Ip'] || '', port: +b[k + 'Port'] || 9100 };
   save(); s.json({ ok: 1 });
 });
@@ -186,14 +224,68 @@ app.post('/api/orders/:id/move', auth('waiter'), (q, s) => {
 app.get('/api/report', auth('admin'), (q, s) => {
   const L = db.ledger, sum = (t, d) => L.filter(e => e.type === t && (!d || e.date === d)).reduce((a, e) => a + e.amount, 0), td = day(Date.now()), top = {};
   db.orders.filter(o => o.paid).forEach(o => o.items.forEach(i => top[i.name] = (top[i.name] || 0) + i.qty));
-  const days = [...Array(7)].map((_, k) => { const d = day(Date.now() - (6 - k) * 864e5); return { d, sales: sum('sale', d), exp: sum('expense', d) }; });
-  s.json({ today: { sales: sum('sale', td), exp: sum('expense', td) }, days, top: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5) });
+  const cogs = d => db.orders.filter(o => o.paid && (!d || day(o.paidAt) === d)).reduce((n,o)=>n+o.items.reduce((a,i)=>a+(+i.cost||0)*i.qty,0),0);
+  const days = [...Array(7)].map((_, k) => { const d = day(Date.now() - (6 - k) * 864e5); return { d, sales: sum('sale', d), exp: sum('expense', d), cogs:cogs(d) }; });
+  s.json({ today: { sales: sum('sale', td), exp: sum('expense', td), cogs:cogs(td) }, days, top: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5) });
 });
 
 // QR self-order: a random per-table token identifies the table without a login.
 const qrHits = new Map();
 const tableForQr = token => db.tables.find(t => t.qr === token);
 app.get('/api/public/site', (q, s) => s.json({ name: db.settings.name, developer: db.settings.developer, baseUrl: db.settings.baseUrl }));
+app.get('/api/public/rooms', (q, s) => s.json({ name: db.settings.name, rooms: db.rooms.filter(r => r.status !== 'occupied') }));
+// Basic hotel and guest experience modules. External booking channels require their own credentials/integrations.
+app.post('/api/rooms', auth('admin'), (q, s) => {
+  const room = { id: id(), name: cleanText(q.body.name, 60), type: cleanText(q.body.type, 60), rate: Math.max(0, +q.body.rate || 0), status: 'available' };
+  if (!room.name) return s.status(400).json({ error: 'Room name is required' });
+  db.rooms.push(room); save(); s.json({ ok: 1, room });
+});
+app.delete('/api/rooms/:id', auth('admin'), (q, s) => {
+  if (db.reservations.some(r => r.roomId === q.params.id && !['cancelled','checked-out'].includes(r.status))) return s.status(409).json({ error: 'Cancel or check out active reservations before removing this room' });
+  db.rooms = db.rooms.filter(x => x.id !== q.params.id); save(); s.json({ ok: 1 });
+});
+app.post('/api/reservations', auth('admin'), (q, s) => {
+  const b = q.body, room = db.rooms.find(x => x.id === b.roomId);
+  if (!room || !b.guest || !b.checkIn || !b.checkOut || b.checkOut <= b.checkIn) return s.status(400).json({ error: 'Enter a guest, room, and valid stay dates' });
+  const conflict = db.reservations.some(x => x.roomId === room.id && !['cancelled','checked-out'].includes(x.status) && x.checkIn < b.checkOut && x.checkOut > b.checkIn);
+  if (conflict) return s.status(409).json({ error: 'Room is already reserved for those dates' });
+  const r = { id: id(), roomId: room.id, guest: cleanText(b.guest, 100), phone: cleanText(b.phone, 30), checkIn: b.checkIn, checkOut: b.checkOut, guests: Math.max(1, +b.guests || 1), status: 'booked', createdAt: Date.now() };
+  db.reservations.push(r); save(); s.json({ ok: 1, reservation: r });
+});
+app.post('/api/public/reservations', (q, s) => {
+  const b = q.body, room = db.rooms.find(x => x.id === b.roomId);
+  if (!room || !b.guest || !b.checkIn || !b.checkOut || b.checkOut <= b.checkIn) return s.status(400).json({ error: 'Enter your details and valid stay dates' });
+  const conflict = db.reservations.some(x => x.roomId === room.id && !['cancelled','checked-out'].includes(x.status) && x.checkIn < b.checkOut && x.checkOut > b.checkIn);
+  if (conflict) return s.status(409).json({ error: 'This room is unavailable for those dates' });
+  db.reservations.push({ id: id(), roomId: room.id, guest: cleanText(b.guest, 100), phone: cleanText(b.phone, 30), checkIn: b.checkIn, checkOut: b.checkOut, guests: Math.max(1, +b.guests || 1), status: 'booked', createdAt: Date.now() });
+  save(); s.json({ ok: 1 });
+});
+app.post('/api/reservations/:id/status', auth('admin'), (q, s) => {
+  const r = db.reservations.find(x => x.id === q.params.id), status = q.body.status;
+  if (!r || !['booked','checked-in','checked-out','cancelled'].includes(status)) return s.sendStatus(400);
+  r.status = status; const room = db.rooms.find(x => x.id === r.roomId);
+  if (room) room.status = status === 'checked-in' ? 'occupied' : 'available';
+  save(); s.json({ ok: 1 });
+});
+app.post('/api/public/feedback', (q, s) => {
+  const rating = +q.body.rating;
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return s.status(400).json({ error: 'Choose a rating from 1 to 5' });
+  db.feedback.push({ id: id(), guest: cleanText(q.body.guest || 'Guest', 80), rating, message: cleanText(q.body.message, 500), createdAt: Date.now() });
+  save(); s.json({ ok: 1 });
+});
+app.post('/api/public/table-reservations', (q, s) => {
+  const b=q.body, start=Date.parse(`${b.date}T${b.time}:00`), duration=2*60*60*1000;
+  if(!b.guest||!Number.isFinite(start)||start<Date.now()||!(+b.guests>0))return s.status(400).json({error:'Enter your details and a future date and time'});
+  const table=db.tables.find(t=>!db.tableReservations.some(r=>r.tableId===t.id&&r.status!=='cancelled'&&start<r.endAt&&start+duration>r.startAt));
+  if(!table)return s.status(409).json({error:'No tables are available for that time'});
+  db.tableReservations.push({id:id(),guest:cleanText(b.guest,100),phone:cleanText(b.phone,30),guests:Math.min(30,+b.guests),tableId:table.id,startAt:start,endAt:start+duration,status:'booked',createdAt:Date.now()});
+  save();s.json({ok:1,table:table.name});
+});
+app.post('/api/table-reservations/:id/status',auth('admin'),(q,s)=>{
+  const r=db.tableReservations.find(x=>x.id===q.params.id),status=q.body.status;
+  if(!r||!['booked','seated','cancelled','completed'].includes(status))return s.sendStatus(400);
+  r.status=status;save();s.json({ok:1});
+});
 app.get('/api/qr', auth('admin'), async (q, s, next) => {
   try {
     const base = db.settings.baseUrl || `${q.protocol}://${q.get('host')}`;

@@ -11,7 +11,7 @@
    "id": "a6cab98c",
    "name": "Waiter",
    "username": "waiter",
-   "password": "060bcd9a5d2c5fc4a0beefead574b2043629076d56baa038fe3b8ee1a3beb35b",
+   "password": "4393d91c40985f384b4b84767c66f40bcf7a95ea30047e90868e93c9667babc0",
    "role": "waiter"
   },
   {
@@ -162,5 +162,18 @@
   "printers": {},
   "baseUrl": "",
   "developer": "MoonHouse"
- }
+ },
+ "printJobs": [],
+ "rooms": [
+  {
+   "id": "309a4cdb",
+   "name": "C1",
+   "type": "cabin",
+   "rate": 0,
+   "status": "available"
+  }
+ ],
+ "reservations": [],
+ "feedback": [],
+ "invoiceSeq": 0
 }
