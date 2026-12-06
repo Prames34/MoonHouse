@@ -67,7 +67,8 @@
    "category": "Food",
    "price": 180,
    "available": true,
-   "dept": "kitchen"
+   "dept": "kitchen",
+   "stockQty": 0
   },
   {
    "id": "332ac61f",
@@ -75,7 +76,8 @@
    "category": "Food",
    "price": 200,
    "available": true,
-   "dept": "kitchen"
+   "dept": "kitchen",
+   "stockQty": 0
   },
   {
    "id": "590a271a",
@@ -83,7 +85,8 @@
    "category": "Food",
    "price": 220,
    "available": true,
-   "dept": "kitchen"
+   "dept": "kitchen",
+   "stockQty": 0
   },
   {
    "id": "b4f5e810",
@@ -91,7 +94,8 @@
    "category": "Drink",
    "price": 40,
    "available": true,
-   "dept": "bar"
+   "dept": "bar",
+   "stockQty": 0
   },
   {
    "id": "d8b8b45e",
@@ -99,7 +103,8 @@
    "category": "Drink",
    "price": 80,
    "available": true,
-   "dept": "bar"
+   "dept": "bar",
+   "stockQty": 0
   }
  ],
  "orders": [
@@ -132,6 +137,37 @@
    "disc": 0,
    "vat": 34,
    "total": 294
+  },
+  {
+   "id": "465e19e5",
+   "tableId": "888c76d2",
+   "waiter": "Admin",
+   "items": [
+    {
+     "menuId": "37a36cb8",
+     "name": "Momo",
+     "price": 180,
+     "qty": 1,
+     "dept": "kitchen",
+     "note": "",
+     "status": "pending",
+     "stockQty": 0,
+     "cost": 0
+    }
+   ],
+   "paid": true,
+   "createdAt": 1796536139087,
+   "paidAt": 1796536154568,
+   "sub": 180,
+   "disc": 0,
+   "vat": 23,
+   "total": 203,
+   "paymentMethod": "cash",
+   "paymentRef": "",
+   "cashReceived": 203,
+   "changeDue": 0,
+   "invoiceNo": "INV-2026-000001",
+   "tableName": "T2"
   }
  ],
  "stock": [],
@@ -154,18 +190,39 @@
    "note": "dis",
    "date": "2026-12-04",
    "ts": 1796376205940
+  },
+  {
+   "id": "8703d403",
+   "type": "sale",
+   "amount": 203,
+   "category": "Sales",
+   "paymentMethod": "cash",
+   "note": "INV-2026-000001 - Table T2",
+   "date": "2026-12-06",
+   "ts": 1796536154568
   }
  ],
  "settings": {
   "name": "MoonHouse",
   "vat": 13,
   "printers": {
-   "bill": { "ip": "127.0.0.1", "port": 9100 },
-   "kitchen": { "ip": "127.0.0.1", "port": 9100 },
-   "bar": { "ip": "127.0.0.1", "port": 9100 }
+   "bill": {
+    "ip": "127.0.0.1",
+    "port": 9100
+   },
+   "kitchen": {
+    "ip": "127.0.0.1",
+    "port": 9100
+   },
+   "bar": {
+    "ip": "127.0.0.1",
+    "port": 9100
+   }
   },
   "baseUrl": "",
-  "developer": "MoonHouse"
+  "developer": "MoonHouse",
+  "fonepayMerchant": "",
+  "fonepayQrUrl": ""
  },
  "printJobs": [],
  "rooms": [
@@ -179,5 +236,6 @@
  ],
  "reservations": [],
  "feedback": [],
- "invoiceSeq": 0
+ "invoiceSeq": 1,
+ "tableReservations": []
 }
