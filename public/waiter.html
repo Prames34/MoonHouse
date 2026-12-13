@@ -14,7 +14,7 @@ function draw(){
  $('#tables').innerHTML=S.tables.map(t=>`<button class="chip ${t.status} ${T==t.id?'sel':''}" onclick="pick('${t.id}')">${t.name}</button>`).join('');
  const cats=['All',...new Set(S.menu.map(m=>m.category||'Other'))];
  $('#cats').innerHTML=cats.map(c=>`<button class="tab ${c==cat?'sel':''}" onclick="cat='${c}';draw()">${c}</button>`).join('');
- $('#menu').innerHTML=S.menu.filter(m=>m.available&&(cat=='All'||(m.category||'Other')==cat)).map(m=>`<div class=item onclick="inc('${m.id}',1)"><b>${m.name}</b><span class=mut>${rs(m.price)}</span>${cart[m.id]?`<i class=badge>${cart[m.id]}</i>`:''}</div>`).join('');
+ $('#menu').innerHTML=S.menu.filter(m=>m.available&&(cat=='All'||(m.category||'Other')==cat)).map(m=>`<div class=item onclick="inc('${m.id}',1)">${m.imageUrl?`<img src="${esc(m.imageUrl)}" alt="${esc(m.name)}">`:''}<b>${esc(m.name)}</b><span class=mut>${rs(m.price)}</span>${cart[m.id]?`<i class=badge>${cart[m.id]}</i>`:''}</div>`).join('');
  panel();
 }
 function drawHistory(){

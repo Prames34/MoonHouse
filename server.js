@@ -3,13 +3,25 @@ const QRCode = require('qrcode');
 const express = require('express'), http = require('http'), fs = require('fs'), crypto = require('crypto');
 const app = express(), srv = http.createServer(app), io = require('socket.io')(srv);
 if (process.env.RENDER_SERVICE_ID) app.set('trust proxy', 1);
-app.use(express.json());
+app.use(express.json({ limit: '4mb' }));
 app.use(express.static(require('path').join(__dirname, 'public')));
 
 const F = require('path').join(__dirname, 'db.json');
 const hash = p => crypto.scryptSync(p, 'MoonHouse', 32).toString('hex');
 const legacyHash = p => crypto.scryptSync(p, 'restoro', 32).toString('hex');
 const id = () => crypto.randomUUID().slice(0, 8);
+const menuUploadDir = require('path').join(__dirname, 'public', 'uploads');
+function saveMenuPhoto(data) {
+  const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(data || ''));
+  if (!match) throw new Error('Menu photos must be JPEG images. Choose a photo or use the camera button.');
+  const image = Buffer.from(match[1], 'base64');
+  if (image.length > 2 * 1024 * 1024) throw new Error('Photo is too large. Choose a smaller image.');
+  if (image[0] !== 0xff || image[1] !== 0xd8) throw new Error('Invalid JPEG image.');
+  fs.mkdirSync(menuUploadDir, { recursive: true });
+  const filename = `${crypto.randomUUID()}.jpg`;
+  fs.writeFileSync(require('path').join(menuUploadDir, filename), image);
+  return `/uploads/${filename}`;
+}
 
 let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
   users: [['Admin', 'admin', 'admin123', 'admin'], ['Waiter', 'waiter', 'waiter123', 'waiter'], ['Chef', 'chef', 'chef123', 'kitchen']]
@@ -75,7 +87,11 @@ app.get('/api/orders/history', auth('admin','waiter'), (q, s) => {
 const C = '/api/:c(menu|tables|users|stock|members)';
 app.post(C, auth('admin'), (q, s) => {
   const c = q.params.c, b = { ...q.body, id: id() };
-  if (c === 'menu') { b.price = +b.price; b.stockQty = Math.max(0, +b.stockQty || 0); b.available = true; }
+  if (c === 'menu') {
+    b.price = +b.price; b.stockQty = Math.max(0, +b.stockQty || 0); b.available = true;
+    try { b.imageUrl = b.imageData ? saveMenuPhoto(b.imageData) : ''; } catch (err) { return s.status(400).json({ error: err.message }); }
+    delete b.imageData;
+  }
   if (c === 'tables') { b.status = 'free'; b.qr = newQrToken(); b.orderPin = newOrderPin(); }
   if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; b.unitCost = Math.max(0, +b.unitCost || 0); }
   if (c === 'members') b.discount = +b.discount || 0;
@@ -83,6 +99,13 @@ app.post(C, auth('admin'), (q, s) => {
   db[c].push(b); save(); s.json({ ok: 1 });
 });
 app.delete(C + '/:id', auth('admin'), (q, s) => {
+  if (q.params.c === 'menu') {
+    const item = db.menu.find(x => x.id === q.params.id);
+    if (item && item.imageUrl && item.imageUrl.startsWith('/uploads/')) {
+      const file = require('path').join(menuUploadDir, require('path').basename(item.imageUrl));
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+  }
   db[q.params.c] = db[q.params.c].filter(x => x.id !== q.params.id); save(); s.json({ ok: 1 });
 });
 app.post('/api/menu/:id/toggle', auth('admin'), (q, s) => {
@@ -310,7 +333,7 @@ app.get('/api/public/menu', (q, s) => {
   const o = db.orders.find(o => o.tableId === t.id && !o.paid);
   s.json({
     table: t.name, name: db.settings.name, developer: db.settings.developer, baseUrl: db.settings.baseUrl,
-    menu: db.menu.filter(m => m.available).map(({ id, name, category, price }) => ({ id, name, category, price })),
+    menu: db.menu.filter(m => m.available).map(({ id, name, category, price, imageUrl }) => ({ id, name, category, price, imageUrl })),
     order: o ? o.items.map(i => ({ qty: i.qty, name: i.name, status: i.status })) : []
   });
 });
