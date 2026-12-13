@@ -160,12 +160,14 @@ function printRaw(p, text) {
   });
 }
 function dispatchTicket(dept, table, items, note) {
-  const printer = db.settings.printers[dept];
+  const hosted = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+  const printer = db.settings.printers[dept] && db.settings.printers[dept].ip
+    ? db.settings.printers[dept]
+    : hosted ? { ip: '127.0.0.1', port: 9100 } : null;
   const content = ticket(dept === 'bar' ? 'BOT' : 'KOT', table, items, note);
   if (!printer || !printer.ip) return;
-  // With a public URL configured, the server is hosted remotely (for example on Render).
-  // Queue the ticket for the local print agent instead of trying to reach a private LAN IP.
-  if (db.settings.baseUrl) {
+  // Hosted servers cannot reach the restaurant's LAN directly, so the local agent prints queued tickets.
+  if (hosted || db.settings.baseUrl) {
     db.printJobs.push({ id: id(), dept, ip: printer.ip, port: printer.port || 9100, content, createdAt: Date.now(), claimedAt: 0 });
     save();
     return;

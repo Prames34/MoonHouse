@@ -3,12 +3,33 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 
+function loadEnvFile(file) {
+  let source;
+  try { source = fs.readFileSync(file, 'utf8'); } catch { return; }
+  for (const line of source.split(/\r?\n/)) {
+    const match = line.trim().replace(/^export\s+/, '').match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match || process.env[match[1]] !== undefined) continue;
+    let value = match[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      const quote = value[0];
+      value = value.slice(1, -1);
+      if (quote === '"') value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    } else {
+      value = value.replace(/\s+#.*$/, '').trim();
+    }
+    process.env[match[1]] = value;
+  }
+}
+
+loadEnvFile(path.join(__dirname, '.env'));
+
 const base = String(process.env.PRINT_SERVER_URL || '').replace(/\/+$/, '');
 const username = process.env.PRINT_USERNAME;
 const password = process.env.PRINT_PASSWORD;
 const stateFile = process.env.PRINT_AGENT_STATE || path.join(os.homedir(), '.moonhouse-print-agent.json');
-if (!base || !username || !password) {
-  console.error('Set PRINT_SERVER_URL, PRINT_USERNAME, and PRINT_PASSWORD before starting the printer agent.');
+const missing = [['PRINT_SERVER_URL', base], ['PRINT_USERNAME', username], ['PRINT_PASSWORD', password]].filter(([, value]) => !value).map(([key]) => key);
+if (missing.length) {
+  console.error(`Missing ${missing.join(', ')} in the environment or project .env file.`);
   process.exit(1);
 }
 
