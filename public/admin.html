@@ -27,8 +27,8 @@ function draw(){
   ${TB(['Item','Category','Dept','Price','Cost / item','Margin','Availability',''],S.menu.map(m=>{const st=S.stock.find(x=>x.id===m.stockId),cost=(+m.stockQty||0)*(+((st||{}).unitCost)||0);return [m.name,m.category||'',m.dept,rs(m.price),rs(cost),rs(m.price-cost),`<button class=sm onclick="tg('${m.id}')">${m.available?'Available':'Hidden'}</button>`,X('menu',m.id)]}))}</div>`,
  Stock:`<div class=card>${fm('stock','<input name=name placeholder=Item required><input name=unit placeholder="Unit (pcs/kg)"><input name=qty type=number placeholder=Qty><input name=min type=number placeholder="Alert at"><input name=unitCost type=number min=0 step=0.01 placeholder="Cost per unit">','Add stock')}
   ${TB(['Item','Qty','Alert at','Avg. unit cost','',''],S.stock.map(x=>[x.name,`<span class=${x.qty<=x.min?'low':''}>${x.qty} ${x.unit}</span>`,x.min,rs(x.unitCost||0),`<button class=sm onclick="rs_('${x.id}')">Restock</button>`,X('stock',x.id)]))}</div>`,
- Tables:`<div class=card>${fm('tables','<input name=name placeholder="Table name" required>','Add table')} <a href=qr.html>Print table QR codes</a>
-  ${TB(['Table','Status',''],S.tables.map(t=>[t.name,t.status,t.status=='free'?X('tables',t.id):'']))}</div>`,
+ Tables:`<div class=card>${fm('tables','<input name=name placeholder="Table name" required>','Add table')} <a href=qr.html>Print table QR codes</a><p class=mut>Give this six-digit guest code to seated customers for QR orders. Codes rotate after payment; rotate early if one is shared.</p>
+  ${TB(['Table','Status','Guest order code',''],S.tables.map(t=>[t.name,t.status,t.orderPin,`<button class=sm onclick="rotateTableCode('${t.id}')">Rotate code</button> ${t.status=='free'?X('tables',t.id):'']`]))}</div>`,
  Members:`<div class=card>${fm('members','<input name=name placeholder=Name required><input name=phone placeholder=Phone><input name=discount type=number placeholder="Discount %">','Add member')}
   ${TB(['Name','Phone','Discount',''],S.members.map(m=>[m.name,m.phone||'',m.discount+'%',X('members',m.id)]))}</div>`,
  Staff:`<div class=card>${fm('users','<input name=name placeholder=Name required><input name=username placeholder=Username required><input name=password placeholder=Password required>'+sel('role','<option>waiter<option>kitchen<option>admin'),'Add staff')}
@@ -49,6 +49,7 @@ async function printInvoice(id){const d=await api(`/orders/${id}/print-invoice`,
 async function booking(e){e.preventDefault();const d=await api('/reservations','POST',Object.fromEntries(new FormData(e.target)));if(d.error)return toast(d.error);toast('Reservation saved');load()}
 async function resStatus(id,status){const d=await api(`/reservations/${id}/status`,'POST',{status});if(d.error)return toast(d.error);load()}
 async function tableResStatus(id,status){const d=await api(`/table-reservations/${id}/status`,'POST',{status});if(d.error)return toast(d.error);load()}
+async function rotateTableCode(id){const d=await api(`/tables/${id}/rotate-code`,'POST',{});if(d.error)return toast(d.error);toast(`New guest code: ${d.orderPin}`);load()}
 async function del(c,id){if(confirm('Delete?')){await api(`/${c}/${id}`,'DELETE');load()}}
 async function tg(id){await api(`/menu/${id}/toggle`,'POST');load()}
 async function rs_(id){const qty=prompt('Quantity to add');if(!qty)return;const cost=prompt('Total cost in Rs (0 if none)','0');await api(`/stock/${id}/restock`,'POST',{qty,cost});load()}

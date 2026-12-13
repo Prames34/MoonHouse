@@ -2,6 +2,7 @@ const net = require('net');
 const QRCode = require('qrcode');
 const express = require('express'), http = require('http'), fs = require('fs'), crypto = require('crypto');
 const app = express(), srv = http.createServer(app), io = require('socket.io')(srv);
+if (process.env.RENDER_SERVICE_ID) app.set('trust proxy', 1);
 app.use(express.json());
 app.use(express.static(require('path').join(__dirname, 'public')));
 
@@ -29,8 +30,9 @@ db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kit
 db.stock.forEach(x => { x.unitCost = +x.unitCost || 0; });
 const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
 const newQrToken = () => crypto.randomBytes(18).toString('base64url');
-if (db.tables.some(t => !t.qr)) {
-  db.tables.forEach(t => { if (!t.qr) t.qr = newQrToken(); });
+const newOrderPin = () => String(crypto.randomInt(100000, 1000000));
+if (db.tables.some(t => !t.qr || !t.orderPin)) {
+  db.tables.forEach(t => { if (!t.qr) t.qr = newQrToken(); if (!t.orderPin) t.orderPin = newOrderPin(); });
   save();
 }
 
@@ -56,10 +58,11 @@ app.post('/api/login', (q, s) => {
   s.json({ token: t, role: u.role, name: u.name });
 });
 
-app.get('/api/state', auth(), (q, s) => s.json({
-  tables: db.tables, menu: db.menu, stock: db.stock, members: db.members, rooms: db.rooms, reservations: db.reservations, tableReservations: db.tableReservations, feedback: db.feedback, settings: db.settings, orders: db.orders.filter(o => !o.paid),
-  users: q.user.role === 'admin' ? db.users.map(({ password, ...u }) => u) : []
-}));
+app.get('/api/state', auth(), (q, s) => {
+  const tables = q.user.role === 'kitchen' ? db.tables.map(({ orderPin, ...t }) => t) : db.tables;
+  s.json({ tables, menu: db.menu, stock: db.stock, members: db.members, rooms: db.rooms, reservations: db.reservations, tableReservations: db.tableReservations, feedback: db.feedback, settings: db.settings, orders: db.orders.filter(o => !o.paid),
+    users: q.user.role === 'admin' ? db.users.map(({ password, ...u }) => u) : [] });
+});
 app.get('/api/orders/history', auth('admin','waiter'), (q, s) => {
   const query = cleanText(q.query.q, 80).toLowerCase();
   const rows = db.orders.filter(o => q.query.status === 'open' ? !o.paid : q.query.status === 'paid' ? o.paid : true)
@@ -73,7 +76,7 @@ const C = '/api/:c(menu|tables|users|stock|members)';
 app.post(C, auth('admin'), (q, s) => {
   const c = q.params.c, b = { ...q.body, id: id() };
   if (c === 'menu') { b.price = +b.price; b.stockQty = Math.max(0, +b.stockQty || 0); b.available = true; }
-  if (c === 'tables') { b.status = 'free'; b.qr = newQrToken(); }
+  if (c === 'tables') { b.status = 'free'; b.qr = newQrToken(); b.orderPin = newOrderPin(); }
   if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; b.unitCost = Math.max(0, +b.unitCost || 0); }
   if (c === 'members') b.discount = +b.discount || 0;
   if (c === 'users') b.password = hash(b.password);
@@ -84,6 +87,10 @@ app.delete(C + '/:id', auth('admin'), (q, s) => {
 });
 app.post('/api/menu/:id/toggle', auth('admin'), (q, s) => {
   const m = db.menu.find(m => m.id === q.params.id); if (m) m.available = !m.available; save(); s.json({ ok: 1 });
+});
+app.post('/api/tables/:id/rotate-code', auth('waiter'), (q, s) => {
+  const t = db.tables.find(x => x.id === q.params.id); if (!t) return s.sendStatus(404);
+  t.orderPin = newOrderPin(); save(); s.json({ ok: 1, orderPin: t.orderPin });
 });
 
 // Waiter: place order (adds to table's open order), pay
@@ -122,7 +129,7 @@ app.post('/api/orders/:id/pay', auth('waiter'), (q, s) => {
   o.paid = true; o.paidAt = Date.now(); o.sub = sub; o.disc = discount; o.vat = vat; o.total = total;
   o.paymentMethod = paymentMethod; o.paymentRef = paymentRef; o.cashReceived = received;
   o.changeDue = Math.max(0, o.cashReceived - o.total); o.invoiceNo = `INV-${new Date(o.paidAt).getFullYear()}-${String(++db.invoiceSeq).padStart(6,'0')}`;
-  const t = db.tables.find(t => t.id === o.tableId); if (t) t.status = 'free';
+  const t = db.tables.find(t => t.id === o.tableId); if (t) { t.status = 'free'; t.orderPin = newOrderPin(); }
   o.tableName = t && t.name || 'Takeaway';
   const mb = db.members.find(m => m.id === q.body.memberId); o.member = mb && mb.name;
   db.ledger.push({ id: id(), type: 'sale', amount: o.total, category: 'Sales', paymentMethod, note: `${o.invoiceNo} - Table ${o.tableName}${o.member ? ' - ' + o.member : ''}`, date: day(Date.now()), ts: Date.now() });
@@ -232,7 +239,7 @@ app.get('/api/report', auth('admin'), (q, s) => {
 });
 
 // QR self-order: a random per-table token identifies the table without a login.
-const qrHits = new Map();
+const qrHits = new Map(), qrPinAttempts = new Map();
 const tableForQr = token => db.tables.find(t => t.qr === token);
 app.get('/api/public/site', (q, s) => s.json({ name: db.settings.name, developer: db.settings.developer, baseUrl: db.settings.baseUrl }));
 app.get('/api/public/rooms', (q, s) => s.json({ name: db.settings.name, rooms: db.rooms.filter(r => r.status !== 'occupied') }));
@@ -310,6 +317,14 @@ app.get('/api/public/menu', (q, s) => {
 app.post('/api/public/order', (q, s) => {
   const t = tableForQr(q.body.t); if (!t) return s.sendStatus(404);
   const now = Date.now();
+  const attemptKey = `${q.ip}:${t.id}`, attempt = qrPinAttempts.get(attemptKey);
+  if (attempt && attempt.blockedUntil > now) return s.status(429).json({ error: 'Too many incorrect table codes. Ask staff for help.' });
+  if (!/^\d{6}$/.test(String(q.body.pin || '')) || q.body.pin !== t.orderPin) {
+    const next = attempt && now - attempt.windowStarted < 300000 ? attempt.count + 1 : 1;
+    qrPinAttempts.set(attemptKey, { count: next, windowStarted: attempt && next > 1 ? attempt.windowStarted : now, blockedUntil: next >= 10 ? now + 300000 : 0 });
+    return s.status(403).json({ error: 'Enter the current six-digit code from restaurant staff to place an order.' });
+  }
+  qrPinAttempts.delete(attemptKey);
   if (now - (qrHits.get(t.id) || 0) < 15000) return s.status(429).json({ error: 'Please wait a few seconds before ordering again.' });
   if (!placeOrder(t, q.body.items, 'Customer (QR)', q.body.note)) return s.sendStatus(400);
   qrHits.set(t.id, now);

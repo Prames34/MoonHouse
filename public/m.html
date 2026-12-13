@@ -6,7 +6,7 @@
 <script>
 const K=new URLSearchParams(location.search).get('t'),$=s=>document.querySelector(s),rs=n=>'Rs '+Number(n).toLocaleString(),
  esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let D,cart={},notes={},cat='All',view='menu',msg='',gnote='';
+let D,cart={},notes={},cat='All',view='menu',msg='',gnote='',orderPin='';
 const get=()=>fetch('/api/public/menu?t='+encodeURIComponent(K||''));
 function footer(){let f=document.querySelector('.site-footer');if(!f){f=document.createElement('footer');f.className='site-footer';document.body.appendChild(f)}let url=location.origin;try{const u=new URL(D.baseUrl||url,url);if(['http:','https:'].includes(u.protocol))url=u.href.replace(/\/$/,'')}catch{}f.innerHTML=`<div class="footer-inner"><span>© ${new Date().getFullYear()} ${esc(D.name)}. All rights reserved.</span><span>Developed by ${esc(D.developer||D.name)}</span><span>Website: <a href="${esc(url)}">${esc(url)}</a></span></div>`}
 async function load(){const r=await get();if(!r.ok){document.body.innerHTML='<main><div class=card>Invalid QR code. Please ask staff.</div></main>';return}D=await r.json();footer();draw()}
@@ -18,12 +18,12 @@ function draw(){
  const ids=Object.keys(cart).filter(i=>cart[i]>0),M=i=>D.menu.find(m=>m.id==i),total=ids.reduce((a,i)=>a+cart[i]*M(i).price,0),n=ids.reduce((a,i)=>a+cart[i],0),cats=['All',...new Set(D.menu.map(m=>m.category||'Other'))];
  $('#cats').innerHTML=view=='menu'?cats.map(c=>`<button class="tab ${c==cat?'sel':''}" onclick="cat='${esc(c)}';draw()">${esc(c)}</button>`).join(''):'';
  $('#list').innerHTML=view=='menu'?D.menu.filter(m=>cat=='All'||(m.category||'Other')==cat).map(m=>`<div class=card><div class=row><span><b>${esc(m.name)}</b><br><span class=mut>${rs(m.price)}</span></span><span><button class=sm onclick="inc('${m.id}',-1)">−</button> ${cart[m.id]||0} <button class=sm onclick="inc('${m.id}',1)">+</button></span></div></div>`).join(''):
- `<div class=card><h3>Your order</h3>${ids.map(i=>`<div class=li><div class=row><span>${cart[i]}× ${esc(M(i).name)}</span><b>${rs(cart[i]*M(i).price)}</b></div><input placeholder="Note e.g. less spicy" maxlength=140 value="${esc(notes[i]||'')}" oninput="notes['${i}']=this.value"></div>`).join('')}<textarea id=gn placeholder="Anything else for the kitchen?" maxlength=200>${esc(gnote)}</textarea></div>`;
+ `<div class=card><h3>Your order</h3><p class=mut>Ask restaurant staff for the current table code. It is not printed on the QR.</p><label>Six-digit table code <input id=tablePin type=password inputmode=numeric autocomplete=one-time-code maxlength=6 placeholder="Provided by staff" value="${esc(orderPin)}" oninput="orderPin=this.value.replace(/\\D/g,'').slice(0,6)"></label>${ids.map(i=>`<div class=li><div class=row><span>${cart[i]}× ${esc(M(i).name)}</span><b>${rs(cart[i]*M(i).price)}</b></div><input placeholder="Note e.g. less spicy" maxlength=140 value="${esc(notes[i]||'')}" oninput="notes['${i}']=this.value"></div>`).join('')}<textarea id=gn placeholder="Anything else for the kitchen?" maxlength=200>${esc(gnote)}</textarea></div>`;
  $('#bar').innerHTML=view=='menu'?`<span>${n} items · <b>${rs(total)}</b></span><button ${n?'':'disabled'} onclick="msg='';view='cart';draw()">Review order</button>`:`<button class=ghost onclick="gnote=$('#gn').value;view='menu';draw()">Back</button><b>${rs(total)}</b><button ${n?'':'disabled'} onclick="place()">Place order</button>`;
  ord();
 }
-async function place(){gnote=$('#gn').value;const items=Object.keys(cart).filter(i=>cart[i]>0).map(i=>({menuId:i,qty:cart[i],note:notes[i]||''}));if(!items.length)return;
- const r=await fetch('/api/public/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:K,items,note:gnote})}),d=await r.json().catch(()=>({}));
+async function place(){gnote=$('#gn').value;orderPin=$('#tablePin').value.trim();const items=Object.keys(cart).filter(i=>cart[i]>0).map(i=>({menuId:i,qty:cart[i],note:notes[i]||''}));if(!items.length)return;if(!/^\d{6}$/.test(orderPin))return alert('Ask staff for the current six-digit table code.');
+ const r=await fetch('/api/public/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:K,pin:orderPin,items,note:gnote})}),d=await r.json().catch(()=>({}));
  if(!r.ok)return alert(d.error||'Could not place order');
  cart={};notes={};gnote='';view='menu';msg='Order sent to the kitchen. Thank you!';await poll();draw();
 }

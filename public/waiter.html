@@ -35,11 +35,13 @@ function panel(){
  const o=S.orders.find(o=>o.tableId==T),
   nw=Object.entries(cart).filter(([,q])=>q>0).map(([id,q])=>({...S.menu.find(m=>m.id==id),qty:q})),
   sub=o?o.items.reduce((a,i)=>a+i.price*i.qty,0):0,d=Math.round(sub*disc/100),vat=Math.round((sub-d)*S.settings.vat/100);
- $('#panel').innerHTML=`<h3>${tname()}</h3>
+ const activeTable=S.tables.find(x=>x.id===T);
+ $('#panel').innerHTML=`<div class=row><div><h3>${tname()}</h3><span class=mut>Guest QR code: <b>${esc(activeTable.orderPin||'—')}</b></span></div><button class=sm onclick="rotateTableCode('${T}')">Rotate code</button></div>
  ${nw.length?`<h4>New items</h4>${nw.map(i=>`<div class=row>${i.name}<span><button class=sm onclick="inc('${i.id}',-1)">−</button> ${i.qty} <button class=sm onclick="inc('${i.id}',1)">+</button></span></div><input placeholder="Kitchen note for ${esc(i.name)}" maxlength=140 value="${esc(itemNotes[i.id]||'')}" oninput="itemNotes['${i.id}']=this.value" style="width:100%">`).join('')}<button class=full onclick=send()>Send to kitchen</button>`:''}
  <h4 style=margin-top:14px>Ordered</h4>${o&&o.notes?o.notes.map(n=>`<p class=mut>Note: ${esc(n)}</p>`).join(''):''}${o?o.items.map(i=>`<div class=row>${i.qty}× ${i.name}${i.note?` <small class=mut>(${esc(i.note)})</small>`:''}<span class="pill ${i.status}">${i.status}</span></div>`).join(''):'<p class=mut>Nothing yet</p>'}
  ${o?`<div class=sum><div class=row>Subtotal<b>${rs(sub)}</b></div><div class=row>Member<select onchange="mem(this.value)"><option value="">None</option>${S.members.map(m=>`<option value="${m.id}" ${M==m.id?'selected':''}>${m.name} (${m.discount}%)</option>`).join('')}</select></div><div class=row>Discount %<input type=number min=0 max=100 value=${disc} onchange="disc=+this.value;panel()" style=width:70px></div><div class=row>VAT ${S.settings.vat}%<b>${rs(vat)}</b></div><div class="row tot">Total<b>${rs(sub-d+vat)}</b></div><div class=row>Move to<select onchange="mv('${o.id}',this.value)"><option value="">Free table</option>${S.tables.filter(t=>t.status=='free').map(t=>`<option value="${t.id}">${t.name}</option>`).join('')}</select></div><button class=full onclick="beginPay('${o.id}')">Generate invoice &amp; pay</button></div>`:''}`}
 function pick(id){T=id;cart={};itemNotes={};disc=0;M='';draw()}
+async function rotateTableCode(id){const d=await api(`/tables/${id}/rotate-code`,'POST',{});if(d.error)return toast(d.error);toast(`New guest code: ${d.orderPin}`);S=await api('/state');draw()}
 function mem(v){M=v;const m=S.members.find(x=>x.id==v);disc=m?m.discount:0;panel()}
 async function mv(id,t){if(t){await api(`/orders/${id}/move`,'POST',{tableId:t});T=t}}
 function inc(id,d){if(!T)return toast('Select a table first');cart[id]=Math.max(0,(cart[id]||0)+d);draw()}

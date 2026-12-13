@@ -27,37 +27,43 @@
    "id": "ee46404e",
    "name": "T1",
    "status": "free",
-   "qr": "TCtJaAcCujl9IqMACxvl9KpD"
+   "qr": "TCtJaAcCujl9IqMACxvl9KpD",
+   "orderPin": "383192"
   },
   {
    "id": "888c76d2",
    "name": "T2",
    "status": "free",
-   "qr": "YnuKT2bN44z2JEMXQs6Gtxi8"
+   "qr": "YnuKT2bN44z2JEMXQs6Gtxi8",
+   "orderPin": "156259"
   },
   {
    "id": "90fb7536",
    "name": "T3",
    "status": "free",
-   "qr": "FmlJZNJXkC76GigVDY4Vq0a2"
+   "qr": "FmlJZNJXkC76GigVDY4Vq0a2",
+   "orderPin": "220497"
   },
   {
    "id": "03aca232",
    "name": "T4",
    "status": "free",
-   "qr": "RvDZwWMuJ_Ie_yDqLLwkcJEy"
+   "qr": "RvDZwWMuJ_Ie_yDqLLwkcJEy",
+   "orderPin": "570664"
   },
   {
    "id": "ee6f581b",
    "name": "T5",
    "status": "free",
-   "qr": "J0tJUYAFJ6XDsGtglKu0gYox"
+   "qr": "J0tJUYAFJ6XDsGtglKu0gYox",
+   "orderPin": "828152"
   },
   {
    "id": "f2814906",
    "name": "T6",
    "status": "free",
-   "qr": "7v7yCJGyx709xYNgxdOQwXmK"
+   "qr": "7v7yCJGyx709xYNgxdOQwXmK",
+   "orderPin": "899718"
   }
  ],
  "menu": [

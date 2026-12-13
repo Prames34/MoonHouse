@@ -7,7 +7,7 @@ Seed logins: admin/admin123, waiter/waiter123, chef/chef123. Change them in Admi
 
 ## QR self-order
 
-Set the public site URL in Admin > Settings, then use **Print table QR codes** in the Tables tab. Each table gets a permanent QR code. Customers can scan it to view the available menu, add item and kitchen notes, and send an order to the kitchen. The public URL must be reachable from customer phones; `localhost` only works on the server itself.
+Set the public site URL in Admin > Settings, then use **Print table QR codes** in the Tables tab. Each table gets a permanent QR code. Customers can scan it to view the available menu and add item and kitchen notes. To submit an order they must also enter the current six-digit guest code, which staff can see in Admin > Tables or the Waiter POS after selecting a table. Give the code to seated guests verbally; it is not encoded in or printed with the QR. It rotates after bill payment, and staff can rotate it early if needed. The public URL must be reachable from customer phones; `localhost` only works on the server itself.
 
 For automatic KOT/BOT printing with a hosted site such as Render, the server queues tickets for the local print agent automatically. When testing with VirtualPOSPrinter on the same computer as the agent, set the Kitchen and Bar printer IPs in Admin > Settings to `127.0.0.1` and port `9100` (or leave the IP blank on Render to use that test-printer default). Set the Bill printer the same way if you also want invoices printed. Keep the print agent running on that computer:
 
