@@ -31,14 +31,14 @@ let db = fs.existsSync(F) ? JSON.parse(fs.readFileSync(F)) : {
     .map(([name, category, price]) => ({ id: id(), name, category, price, available: true })),
   orders: []
 };
-Object.assign(db, { stock: db.stock || [], members: db.members || [], ledger: db.ledger || [], rooms: db.rooms || [], reservations: db.reservations || [], tableReservations: db.tableReservations || [], feedback: db.feedback || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
+Object.assign(db, { stock: db.stock || [], stockCategories: db.stockCategories || [], dayBalances: db.dayBalances || [], members: db.members || [], ledger: db.ledger || [], rooms: db.rooms || [], reservations: db.reservations || [], tableReservations: db.tableReservations || [], feedback: db.feedback || [], settings: db.settings || { name: 'MoonHouse', vat: 13, printers: {} } });
 db.settings.baseUrl = db.settings.baseUrl || '';
 db.settings.developer = db.settings.developer || db.settings.name || 'MoonHouse';
 db.settings.fonepayMerchant = db.settings.fonepayMerchant || '';
 db.settings.fonepayQrUrl = db.settings.fonepayQrUrl || '';
 db.printJobs = db.printJobs || [];
 db.invoiceSeq = db.invoiceSeq || 0;
-db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); if (!Number.isFinite(+m.stockQty)) m.stockQty = m.stockId ? 1 : 0; });
+db.menu.forEach(m => { m.dept = m.dept || (m.category === 'Drink' ? 'bar' : 'kitchen'); if (!Number.isFinite(+m.stockQty) || (m.stockId && +m.stockQty <= 0)) m.stockQty = m.stockId ? 1 : 0; });
 db.stock.forEach(x => { x.unitCost = +x.unitCost || 0; });
 const save = () => { fs.writeFileSync(F, JSON.stringify(db, null, 1)); io.emit('update'); };
 const newQrToken = () => crypto.randomBytes(18).toString('base64url');
@@ -72,7 +72,7 @@ app.post('/api/login', (q, s) => {
 
 app.get('/api/state', auth(), (q, s) => {
   const tables = q.user.role === 'kitchen' ? db.tables.map(({ orderPin, ...t }) => t) : db.tables;
-  s.json({ tables, menu: db.menu, stock: db.stock, members: db.members, rooms: db.rooms, reservations: db.reservations, tableReservations: db.tableReservations, feedback: db.feedback, settings: db.settings, orders: db.orders.filter(o => !o.paid),
+  s.json({ tables, menu: db.menu, stock: db.stock, stockCategories: db.stockCategories, members: db.members, rooms: db.rooms, reservations: db.reservations, tableReservations: db.tableReservations, feedback: db.feedback, settings: db.settings, orders: db.orders.filter(o => !o.paid),
     users: q.user.role === 'admin' ? db.users.map(({ password, ...u }) => u) : [] });
 });
 app.get('/api/orders/history', auth('admin','waiter'), (q, s) => {
@@ -88,17 +88,24 @@ const C = '/api/:c(menu|tables|users|stock|members)';
 app.post(C, auth('admin'), (q, s) => {
   const c = q.params.c, b = { ...q.body, id: id() };
   if (c === 'menu') {
-    b.price = +b.price; b.stockQty = Math.max(0, +b.stockQty || 0); b.available = true;
+    if (b.stockId && !db.stock.some(x => x.id === b.stockId)) return s.status(400).json({ error: 'Choose an existing stock item or select No stock link' });
+    b.price = +b.price; b.stockQty = b.stockId ? Math.max(0.001, +b.stockQty || 1) : 0; b.available = true;
     try { b.imageUrl = b.imageData ? saveMenuPhoto(b.imageData) : ''; } catch (err) { return s.status(400).json({ error: err.message }); }
     delete b.imageData;
   }
   if (c === 'tables') { b.status = 'free'; b.qr = newQrToken(); b.orderPin = newOrderPin(); }
-  if (c === 'stock') { b.qty = +b.qty || 0; b.min = +b.min || 0; b.unitCost = Math.max(0, +b.unitCost || 0); }
+  if (c === 'stock') {
+    b.name = cleanText(b.name, 80); if (!b.name) return s.status(400).json({ error: 'Enter an inventory item name' });
+    b.category = cleanText(b.category, 60); b.unit = cleanText(b.unit, 20); b.qty = Math.max(0, +b.qty || 0); b.min = Math.max(0, +b.min || 0); b.unitCost = Math.max(0, +b.unitCost || 0);
+    const method=['cash','fonepay','card'].includes(q.body.paymentMethod)?q.body.paymentMethod:'cash';
+    if (q.body.recordPurchase === 'on' && b.qty*b.unitCost > 0) db.ledger.push({ id: id(), type:'expense', amount:b.qty*b.unitCost, category:'Stock purchase', paymentMethod:method, note:`${b.name} opening stock +${b.qty}`, date:day(Date.now()), ts:Date.now() });
+  }
   if (c === 'members') b.discount = +b.discount || 0;
   if (c === 'users') b.password = hash(b.password);
   db[c].push(b); save(); s.json({ ok: 1 });
 });
 app.delete(C + '/:id', auth('admin'), (q, s) => {
+  if (q.params.c === 'stock' && db.menu.some(m => m.stockId === q.params.id)) return s.status(409).json({ error: 'Unlink this stock item from its menu items before deleting it' });
   if (q.params.c === 'menu') {
     const item = db.menu.find(x => x.id === q.params.id);
     if (item && item.imageUrl && item.imageUrl.startsWith('/uploads/')) {
@@ -111,6 +118,13 @@ app.delete(C + '/:id', auth('admin'), (q, s) => {
 app.post('/api/menu/:id/toggle', auth('admin'), (q, s) => {
   const m = db.menu.find(m => m.id === q.params.id); if (m) m.available = !m.available; save(); s.json({ ok: 1 });
 });
+app.post('/api/stock-categories', auth('admin'), (q, s) => {
+  const name = cleanText(q.body.name, 60);
+  if (!name) return s.status(400).json({ error: 'Enter a category name' });
+  if (db.stockCategories.some(x => x.name.toLowerCase() === name.toLowerCase())) return s.status(409).json({ error: 'That category already exists' });
+  const category = { id: id(), name }; db.stockCategories.push(category); save(); s.json({ ok: 1, category });
+});
+app.delete('/api/stock-categories/:id', auth('admin'), (q, s) => { db.stockCategories = db.stockCategories.filter(x => x.id !== q.params.id); save(); s.json({ ok: 1 }); });
 app.post('/api/tables/:id/rotate-code', auth('waiter'), (q, s) => {
   const t = db.tables.find(x => x.id === q.params.id); if (!t) return s.sendStatus(404);
   t.orderPin = newOrderPin(); save(); s.json({ ok: 1, orderPin: t.orderPin });
@@ -119,24 +133,29 @@ app.post('/api/tables/:id/rotate-code', auth('waiter'), (q, s) => {
 // Waiter: place order (adds to table's open order), pay
 const cleanText = (v, max) => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, max);
 function placeOrder(t, rawItems, waiter, note) {
-  const items = (Array.isArray(rawItems) ? rawItems : []).slice(0, 50).filter(i => i && typeof i === 'object').map(i => {
+  const requested = (Array.isArray(rawItems) ? rawItems : []).slice(0, 50).filter(i => i && typeof i === 'object');
+  for (const i of requested) { const m = db.menu.find(m => m.id === i.menuId && m.available); if (m?.stockId && !db.stock.some(x => x.id === m.stockId)) return { error: `${m.name} is linked to an inventory item that no longer exists` }; }
+  const items = requested.map(i => {
     const m = db.menu.find(m => m.id === i.menuId && m.available);
     const qty = Math.min(50, Math.max(1, +i.qty | 0)), st = m && db.stock.find(x => x.id === m.stockId), stockQty = st ? Math.max(0, +m.stockQty || 0) : 0;
-    return m && { menuId: m.id, name: m.name, price: m.price, qty, dept: m.dept, note: cleanText(i.note, 140), status: 'pending', stockQty, cost: st ? stockQty * (+st.unitCost || 0) : 0 };
+    return m && { menuId: m.id, stockId: st && st.id || '', name: m.name, price: m.price, qty, dept: m.dept, note: cleanText(i.note, 140), status: 'pending', stockQty, cost: st ? stockQty * (+st.unitCost || 0) : 0 };
   }).filter(Boolean);
-  if (!items.length) return false;
+  if (!items.length) return { error: 'There are no available items in this order' };
+  const required = new Map();
+  items.forEach(i => { if (i.stockId && i.stockQty > 0) required.set(i.stockId, (required.get(i.stockId) || 0) + i.qty * i.stockQty); });
+  for (const [stockId, qty] of required) { const st = db.stock.find(x => x.id === stockId); if (!st || st.qty < qty) return { error: `${st ? st.name : 'Linked inventory'} has only ${st ? st.qty : 0} ${st ? st.unit || 'units' : 'units'} available` }; }
   let o = db.orders.find(o => o.tableId === t.id && !o.paid);
   if (!o) db.orders.push(o = { id: id(), tableId: t.id, waiter, items: [], paid: false, createdAt: Date.now() });
   note = cleanText(note, 200); if (note) (o.notes = o.notes || []).push(note);
   o.items.push(...items); t.status = 'occupied';
-  items.forEach(i => { const m = db.menu.find(m => m.id === i.menuId), st = m && db.stock.find(x => x.id === m.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty * i.stockQty); });
+  items.forEach(i => { const st = i.stockId && db.stock.find(x => x.id === i.stockId); if (st) st.qty = Math.max(0, st.qty - i.qty * i.stockQty); });
   save();
   ['kitchen', 'bar'].forEach(d => { const it = items.filter(i => i.dept === d); if (it.length) dispatchTicket(d, t.name, it, note); });
-  return true;
+  return { ok: 1 };
 }
 app.post('/api/orders', auth('waiter'), (q, s) => {
   const t = db.tables.find(t => t.id === q.body.tableId); if (!t) return s.sendStatus(400);
-  placeOrder(t, q.body.items, q.user.name, q.body.note) ? s.json({ ok: 1 }) : s.sendStatus(400);
+  const result = placeOrder(t, q.body.items, q.user.name, q.body.note); if (result.error) return s.status(result.error.startsWith('There are no') ? 400 : 409).json(result); s.json(result);
 });
 app.post('/api/orders/:id/pay', auth('waiter'), (q, s) => {
   const o = db.orders.find(o => o.id === q.params.id); if (!o) return s.sendStatus(404);
@@ -217,7 +236,7 @@ app.post('/api/orders/:id/items/:i/status', auth('kitchen'), (q, s) => {
 });
 
 // ---- printing (network ESC/POS, port 9100) ----
-const day = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const day = t => { const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(t)), v = Object.fromEntries(p.map(x => [x.type, x.value])); return `${v.year}-${v.month}-${v.day}`; };
 const ticket = (ty, tb, it, note) => `${db.settings.name}\n${ty}  Table ${tb}  ${new Date().toLocaleTimeString()}\n--------------------------------\n` + it.map(i => `${i.qty} x ${i.name}` + (i.note ? `\n   * ${i.note}` : '')).join('\n') + (note ? `\nNOTE: ${note}` : '');
 function invoiceText(o) {
   const name = o.tableName || (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway';
@@ -257,17 +276,30 @@ function dispatchTicket(dept, table, items, note) {
 
 // ---- ledger, stock, settings, table move ----
 app.get('/api/ledger', auth('admin'), (q, s) => s.json(db.ledger.filter(e => (!q.query.from || e.date >= q.query.from) && (!q.query.to || e.date <= q.query.to)).slice().reverse()));
+function dailyTill(date) {
+  const opening = db.dayBalances.find(x => x.date === date) || { cashOpening: 0, fonepayOpening: 0 }, entries = db.ledger.filter(e => e.date === date);
+  const total = (type, method) => entries.filter(e => e.type === type && (e.paymentMethod || 'cash') === method).reduce((n,e)=>n+(+e.amount||0),0);
+  const cashSales = total('sale','cash'), fonepaySales = total('sale','fonepay'), cashExpenses = total('expense','cash'), fonepayExpenses = total('expense','fonepay');
+  return { date, cashOpening: +opening.cashOpening||0, fonepayOpening: +opening.fonepayOpening||0, cashSales, fonepaySales, cashExpenses, fonepayExpenses, cardSales: total('sale','card'), cashExpected: (+opening.cashOpening||0)+cashSales-cashExpenses, fonepayExpected: (+opening.fonepayOpening||0)+fonepaySales-fonepayExpenses };
+}
+app.get('/api/day-balance', auth('admin'), (q,s)=>{const date=/^\d{4}-\d{2}-\d{2}$/.test(q.query.date||'')?q.query.date:day(Date.now());s.json(dailyTill(date))});
+app.post('/api/day-balance', auth('admin'), (q,s)=>{
+  const date=String(q.body.date||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return s.status(400).json({error:'Choose a valid business date'});
+  const cashOpening=+q.body.cashOpening,fonepayOpening=+q.body.fonepayOpening;if(!Number.isFinite(cashOpening)||cashOpening<0||!Number.isFinite(fonepayOpening)||fonepayOpening<0)return s.status(400).json({error:'Opening balances must be zero or greater'});
+  let row=db.dayBalances.find(x=>x.date===date);if(!row){row={date};db.dayBalances.push(row)}row.cashOpening=cashOpening;row.fonepayOpening=fonepayOpening;save();s.json(dailyTill(date));
+});
 app.post('/api/expense', auth('admin'), (q, s) => {
   const a = +q.body.amount; if (!(a > 0)) return s.sendStatus(400);
-  db.ledger.push({ id: id(), type: 'expense', amount: a, category: q.body.category || 'General', note: q.body.note || '', date: day(Date.now()), ts: Date.now() });
+  const paymentMethod=['cash','fonepay','card'].includes(q.body.paymentMethod)?q.body.paymentMethod:'cash';
+  db.ledger.push({ id: id(), type: 'expense', amount: a, category: cleanText(q.body.category,60) || 'General', paymentMethod, note: cleanText(q.body.note,200), date: day(Date.now()), ts: Date.now() });
   save(); s.json({ ok: 1 });
 });
 app.delete('/api/ledger/:id', auth('admin'), (q, s) => { db.ledger = db.ledger.filter(e => e.id !== q.params.id); save(); s.json({ ok: 1 }); });
 app.post('/api/stock/:id/restock', auth('admin'), (q, s) => {
-  const st = db.stock.find(x => x.id === q.params.id), n = +q.body.qty, c = +q.body.cost || 0; if (!st || !(n > 0)) return s.sendStatus(400);
+  const st = db.stock.find(x => x.id === q.params.id), n = +q.body.qty, c = +q.body.cost || 0, paymentMethod=['cash','fonepay','card'].includes(q.body.paymentMethod)?q.body.paymentMethod:'cash'; if (!st || !(n > 0) || c < 0) return s.status(400).json({error:'Enter a valid quantity and purchase cost'});
   const oldQty = st.qty; if (c > 0) st.unitCost = ((oldQty * (+st.unitCost || 0)) + c) / (oldQty + n);
   st.qty += n;
-  if (c > 0) db.ledger.push({ id: id(), type: 'expense', amount: c, category: 'Stock purchase', note: `${st.name} +${n}`, date: day(Date.now()), ts: Date.now() });
+  if (c > 0) db.ledger.push({ id: id(), type: 'expense', amount: c, category: 'Stock purchase', paymentMethod, note: `${st.name} +${n}`, date: day(Date.now()), ts: Date.now() });
   save(); s.json({ ok: 1 });
 });
 app.post('/api/settings', auth('admin'), (q, s) => {
@@ -399,7 +431,7 @@ app.post('/api/public/order', (q, s) => {
   }
   qrPinAttempts.delete(attemptKey);
   if (now - (qrHits.get(t.id) || 0) < 15000) return s.status(429).json({ error: 'Please wait a few seconds before ordering again.' });
-  if (!placeOrder(t, q.body.items, 'Customer (QR)', q.body.note)) return s.sendStatus(400);
+  const result = placeOrder(t, q.body.items, 'Customer (QR)', q.body.note); if (result.error) return s.status(result.error.startsWith('There are no') ? 400 : 409).json(result);
   qrHits.set(t.id, now);
   s.json({ ok: 1 });
 });
