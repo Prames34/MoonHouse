@@ -141,28 +141,72 @@ app.post('/api/orders', auth('waiter'), (q, s) => {
 app.post('/api/orders/:id/pay', auth('waiter'), (q, s) => {
   const o = db.orders.find(o => o.id === q.params.id); if (!o) return s.sendStatus(404);
   if (o.paid) return s.status(409).json({ error: 'This order has already been paid' });
-  const paymentMethod = ['cash','fonepay','card'].includes(q.body.paymentMethod) ? q.body.paymentMethod : 'cash';
+  const paymentMethod = ['cash','fonepay','card','due'].includes(q.body.paymentMethod) ? q.body.paymentMethod : 'cash';
   const paymentRef = cleanText(q.body.paymentRef, 80);
   if (paymentMethod === 'fonepay' && !paymentRef) return s.status(400).json({ error: 'Enter the Fonepay transaction reference after confirming payment' });
+  const customerName = cleanText(q.body.customerName, 100), customerPhone = cleanText(q.body.customerPhone, 30), customerEmail = cleanText(q.body.customerEmail, 120);
+  if (paymentMethod === 'due') {
+    if (!customerName) return s.status(400).json({ error: 'Enter the customer name for a due invoice' });
+    if ((customerPhone.match(/\d/g) || []).length < 7 || (customerPhone.match(/\d/g) || []).length > 15) return s.status(400).json({ error: 'Enter a valid customer mobile number' });
+    if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return s.status(400).json({ error: 'Enter a valid email or leave it blank' });
+  }
   const sub = o.items.reduce((a, i) => a + i.price * i.qty, 0);
   const d = Math.min(100, Math.max(0, +q.body.discount || 0));
   const discount = Math.round(sub * d / 100), vat = Math.round((sub - discount) * db.settings.vat / 100), total = sub - discount + vat;
-  const received = paymentMethod === 'cash' ? (+q.body.cashReceived || total) : total;
+  const received = paymentMethod === 'due' ? 0 : paymentMethod === 'cash' ? (+q.body.cashReceived || total) : total;
   if (paymentMethod === 'cash' && received < total) return s.status(400).json({ error: 'Cash received must cover the invoice total' });
   o.paid = true; o.paidAt = Date.now(); o.sub = sub; o.disc = discount; o.vat = vat; o.total = total;
   o.paymentMethod = paymentMethod; o.paymentRef = paymentRef; o.cashReceived = received;
+  o.amountPaid = received; o.dueBalance = total - received; o.paymentStatus = o.dueBalance > 0 ? 'due' : 'paid';
+  if (paymentMethod === 'due') { o.customer = { name: customerName, phone: customerPhone, email: customerEmail }; }
   o.changeDue = Math.max(0, o.cashReceived - o.total); o.invoiceNo = `INV-${new Date(o.paidAt).getFullYear()}-${String(++db.invoiceSeq).padStart(6,'0')}`;
   const t = db.tables.find(t => t.id === o.tableId); if (t) { t.status = 'free'; t.orderPin = newOrderPin(); }
   o.tableName = t && t.name || 'Takeaway';
   const mb = db.members.find(m => m.id === q.body.memberId); o.member = mb && mb.name;
-  db.ledger.push({ id: id(), type: 'sale', amount: o.total, category: 'Sales', paymentMethod, note: `${o.invoiceNo} - Table ${o.tableName}${o.member ? ' - ' + o.member : ''}`, date: day(Date.now()), ts: Date.now() });
+  if (received > 0) db.ledger.push({ id: id(), type: 'sale', amount: received, category: 'Sales', paymentMethod, note: `${o.invoiceNo} - Table ${o.tableName}${o.member ? ' - ' + o.member : ''}`, date: day(Date.now()), ts: Date.now() });
   printRaw(db.settings.printers.bill, invoiceText(o));
   save(); s.json({ ok: 1, order: o });
+});
+app.get('/api/customers/due', auth('admin'), (q, s) => {
+  const orders = db.orders.filter(o => o.paid && (+o.dueBalance || 0) > 0).sort((a,b)=>(a.paidAt||0)-(b.paidAt||0));
+  const customers = new Map();
+  orders.forEach(o => {
+    const c = o.customer || {}, key = c.phone || c.name || o.id;
+    if (!customers.has(key)) customers.set(key, { name: c.name || 'Customer', phone: c.phone || '', email: c.email || '', dueBalance: 0, invoices: [] });
+    const row = customers.get(key); row.dueBalance += +o.dueBalance || 0;
+    row.invoices.push({ id: o.id, invoiceNo: o.invoiceNo, tableName: o.tableName, dueBalance: +o.dueBalance || 0, total: +o.total || 0, paidAt: o.paidAt });
+  });
+  s.json([...customers.values()].sort((a,b)=>b.dueBalance-a.dueBalance));
+});
+app.post('/api/orders/:id/collect-due', auth('admin','waiter'), (q, s) => {
+  const o = db.orders.find(x => x.id === q.params.id && x.paid);
+  if (!o || !(+o.dueBalance > 0)) return s.status(404).json({ error: 'No outstanding balance found for this invoice' });
+  const amount = +q.body.amount, method = ['cash','fonepay','card'].includes(q.body.paymentMethod) ? q.body.paymentMethod : 'cash', ref = cleanText(q.body.paymentRef, 80);
+  if (!(amount > 0) || amount > o.dueBalance) return s.status(400).json({ error: 'Enter an amount greater than zero and no more than the outstanding balance' });
+  if (method === 'fonepay' && !ref) return s.status(400).json({ error: 'Enter the Fonepay transaction reference' });
+  o.amountPaid = (+o.amountPaid || 0) + amount; o.dueBalance = Math.max(0, o.dueBalance - amount); o.paymentStatus = o.dueBalance ? 'partial' : 'paid';
+  (o.duePayments = o.duePayments || []).push({ amount, method, ref, at: Date.now(), by: q.user.name });
+  db.ledger.push({ id: id(), type: 'sale', amount, category: 'Due collection', paymentMethod: method, note: `${o.invoiceNo} - ${o.customer?.name || 'Customer'}${ref ? ' - ' + ref : ''}`, date: day(Date.now()), ts: Date.now() });
+  save(); s.json({ ok: 1, dueBalance: o.dueBalance });
 });
 app.post('/api/orders/:id/print-invoice', auth('waiter'), (q, s) => {
   const o = db.orders.find(x => x.id === q.params.id && x.paid);
   if (!o) return s.sendStatus(404);
   printRaw(db.settings.printers.bill, invoiceText(o)); s.json({ ok: 1 });
+});
+app.post('/api/orders/:id/print-bill', auth('waiter'), async (q, s) => {
+  const o = db.orders.find(x => x.id === q.params.id && !x.paid);
+  if (!o) return s.status(404).json({ error: 'Open order not found' });
+  const sub = o.items.reduce((a, i) => a + i.price * i.qty, 0), percent = Math.min(100, Math.max(0, +q.body.discount || 0));
+  const discount = Math.round(sub * percent / 100), vat = Math.round((sub - discount) * db.settings.vat / 100), total = sub - discount + vat;
+  const table = db.tables.find(t => t.id === o.tableId), bill = { billNo: `BILL-${o.id.toUpperCase()}`, createdAt: Date.now(), tableName: table?.name || 'Takeaway', waiter: o.waiter, items: o.items.map(i => ({ name: i.name, qty: i.qty, price: i.price })), sub, discount, vat, total };
+  const content = customerBillText(bill), hosted = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID), printer = db.settings.printers.bill?.ip ? db.settings.printers.bill : hosted ? { ip: '127.0.0.1', port: 9100 } : null;
+  if (printer && (hosted || db.settings.baseUrl)) {
+    db.printJobs.push({ id: id(), dept: 'bill', ip: printer.ip, port: printer.port || 9100, content, createdAt: Date.now(), claimedAt: 0 }); save();
+    return s.json({ ok: 1, queued: true, bill });
+  }
+  const printed = printer ? await printRaw(printer, content) : false;
+  s.json({ ok: 1, printed, bill });
 });
 
 // Kitchen: item status
@@ -180,7 +224,13 @@ function invoiceText(o) {
   return `${db.settings.name}\nTAX INVOICE\nInvoice: ${o.invoiceNo}\nDate: ${new Date(o.paidAt).toLocaleString()}\nTable: ${name}  Staff: ${o.waiter}\n--------------------------------\n` +
     o.items.map(i => `${i.qty} x ${i.name}  ${i.price * i.qty}`).join('\n') +
     `\n--------------------------------\nSubtotal ${o.sub}\nDiscount ${o.disc}\nVAT ${o.vat}\nTOTAL ${o.total}\nPayment: ${(o.paymentMethod || 'cash').toUpperCase()}` +
+    (o.dueBalance > 0 ? `\nPAID ${o.amountPaid || 0}\nBALANCE DUE ${o.dueBalance}\nCustomer: ${o.customer?.name || ''}  ${o.customer?.phone || ''}` : '') +
     (o.paymentRef ? `\nFonepay reference: ${o.paymentRef}` : '') + (o.changeDue ? `\nCash received ${o.cashReceived}\nChange ${o.changeDue}` : '') + '\n\nThank you!';
+}
+function customerBillText(b) {
+  return `${db.settings.name}\nCUSTOMER BILL · PAYMENT DUE\nBill: ${b.billNo}\n${new Date(b.createdAt).toLocaleString()}\nTable: ${b.tableName}  Staff: ${b.waiter}\n--------------------------------\n` +
+    b.items.map(i => `${i.qty} x ${i.name}  ${i.price * i.qty}`).join('\n') +
+    `\n--------------------------------\nSubtotal ${b.sub}\nDiscount ${b.discount}\nVAT ${b.vat}\nAMOUNT DUE ${b.total}\n\nPlease choose cash, Fonepay, or another payment method when ready.\nThis is a bill; payment has not been recorded.`;
 }
 function printRaw(p, text) {
   return new Promise(r => {

@@ -86,7 +86,7 @@ async function run() {
             await print(job);
             completed.add(job.id);
             saveCompleted();
-            console.log(`Printed ${job.dept === 'bar' ? 'BOT' : 'KOT'} for table ticket ${job.id}`);
+            console.log(`Printed ${job.dept === 'bill' ? 'customer bill' : job.dept === 'bar' ? 'BOT' : 'KOT'} for ticket ${job.id}`);
           }
           await request(`/api/print/jobs/${encodeURIComponent(job.id)}/ack`, 'POST');
         } catch (err) {
