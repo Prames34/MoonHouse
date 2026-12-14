@@ -251,13 +251,54 @@ function customerBillText(b) {
     b.items.map(i => `${i.qty} x ${i.name}  ${i.price * i.qty}`).join('\n') +
     `\n--------------------------------\nSubtotal ${b.sub}\nDiscount ${b.discount}\nVAT ${b.vat}\nAMOUNT DUE ${b.total}\n\nPlease choose cash, Fonepay, or another payment method when ready.\nThis is a bill; payment has not been recorded.`;
 }
+
 function printRaw(p, text) {
-  return new Promise(r => {
-    if (!p || !p.ip) return r(false);
-    const c = net.connect(p.port || 9100, p.ip, () => c.end(Buffer.concat([Buffer.from([0x1b, 0x40]), Buffer.from(text + '\n\n\n\n'), Buffer.from([0x1d, 0x56, 0x42, 0x00])])));
-    c.on('error', () => r(false)); c.on('close', () => r(true)); c.setTimeout(3000, () => { c.destroy(); r(false); });
+  return new Promise(resolve => {
+    if (!p || !p.ip) {
+      console.error('[PRINTER] No printer IP configured');
+      return resolve(false);
+    }
+
+    const c = new net.Socket();
+    let finished = false;
+
+    const done = (ok, error) => {
+      if (finished) return;
+      finished = true;
+
+      if (error) {
+        console.error('[PRINTER ERROR]', p.ip, error);
+      } else {
+        console.log('[PRINTER]', p.ip, ok ? 'Data sent' : 'Failed');
+      }
+
+      resolve(ok);
+      if (!c.destroyed) c.destroy();
+    };
+
+    c.setTimeout(5000);
+
+    c.on('connect', () => {
+      console.log('[PRINTER] Connected:', p.ip);
+
+      const data = Buffer.concat([
+        Buffer.from(text, 'utf8'),
+        Buffer.from([0x1D, 0x56, 0x00])
+      ]);
+
+      c.end(data, () => done(true));
+    });
+
+    c.on('error', err => done(false, err.message));
+
+    c.on('timeout', () => {
+      done(false, 'Printer connection timeout');
+    });
+
+    c.connect(Number(p.port) || 9100, p.ip);
   });
 }
+
 function dispatchTicket(dept, table, items, note) {
   const hosted = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID);
   const printer = db.settings.printers[dept] && db.settings.printers[dept].ip
